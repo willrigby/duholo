@@ -136,8 +136,9 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 <div class="layer" id="library" role="dialog" aria-modal="true" aria-label="Models"><div class="scrim" data-close></div><div class="sheet">
   <h2>Models <button class="x" data-close aria-label="Close">×</button></h2>
   <div class="cards" id="cards"></div>
+  <div class="seg" id="removeRow" style="margin-top:10px;display:none"></div>
   <button class="btn" id="openFile" style="margin-top:14px">Open an STL or 3MF file</button>
-  <div class="fine">Files open on this phone only and are never uploaded. Big prints (over about 1 million triangles) may be slow.</div>
+  <div class="fine">Files you open are kept in this list on this phone only and are never uploaded. Big prints (over about 1 million triangles) may be slow.</div>
 </div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js" integrity="sha384-5UGTcMIxVUKFeJH0zOS3lqMAZNBG+fCXJbi3UglUq6ABO4MQJu6rxNa+MPP+qtwq" crossorigin="anonymous"></script>
@@ -151,8 +152,8 @@ window.addEventListener('error',e=>log('ERR',e.message));
 if(!window.THREE){document.body.innerHTML='<p style="padding:24px">The 3D library did not load. Check your connection and reload.</p>';throw new Error('no three')}
 
 /* ---------- settings ---------- */
-const DEF={fold:115,foldFrac:0.5,diag:7.6,theme:'blue',spin:0,track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage',autoFold:1,eyeSel:'both'};
-let S={...DEF};try{Object.assign(S,JSON.parse(localStorage.getItem('duholo.v1')||'{}'))}catch(e){}
+const DEF={ver:2,foldAuto:1,fold:115,foldFrac:0.5,diag:7.6,theme:'blue',spin:1,track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage',autoFold:1,eyeSel:'both'};
+let S={...DEF};try{const old=JSON.parse(localStorage.getItem('duholo.v1')||'{}');Object.assign(S,old);if(old.fold&&!old.ver){S.spin=1;S.ver=2}}catch(e){}
 let saveT;function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('duholo.v1',JSON.stringify(S))}catch(e){}},300)}
 
 /* ---------- renderer & scene ---------- */
@@ -179,10 +180,16 @@ const dotMat=()=>new THREE.ShaderMaterial({extensions:{derivatives:true},
   float ring=exp(-pow((g-uGlowR*1.05)/1.2,2.))*uRingOn*(.55+.45*sin(uT*2.));col+=uRing*ring*.8;
   vec2 e=min(p,uSize-p);float edge=smoothstep(0.,6.,min(e.x,e.y));
   gl_FragColor=vec4(col*edge,1.);}`});
-const holoMat=(dark)=>new THREE.ShaderMaterial({side:THREE.DoubleSide,
+const holoMat=(dark,colored)=>new THREE.ShaderMaterial({side:THREE.DoubleSide,vertexColors:!!colored,
   uniforms:{uLo:{value:new THREE.Color()},uHi:{value:new THREE.Color()},uRim:{value:new THREE.Color()},uT:{value:0},uDark:{value:dark?1:0},uGlass:{value:0},uScan:{value:1}},
-  vertexShader:`varying vec3 vN;varying vec3 vW;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*viewMatrix*w;}`,
-  fragmentShader:`uniform vec3 uLo,uHi,uRim;uniform float uT,uDark,uGlass,uScan;varying vec3 vN;varying vec3 vW;
+  vertexShader:`varying vec3 vN;varying vec3 vW;varying vec3 vC;void main(){
+  #ifdef USE_COLOR
+  vC=color;
+  #else
+  vC=vec3(1.);
+  #endif
+  vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*viewMatrix*w;}`,
+  fragmentShader:`uniform vec3 uLo,uHi,uRim;uniform float uT,uDark,uGlass,uScan;varying vec3 vN;varying vec3 vW;varying vec3 vC;
   void main(){vec3 N=normalize(vN);if(!gl_FrontFacing)N=-N;vec3 V=normalize(cameraPosition-vW);
   float l=max(dot(N,normalize(vec3(.35,.85,.45))),0.);float l2=max(dot(N,normalize(vec3(-.6,.3,.7))),0.)*.35;
   float fr=pow(1.-abs(dot(N,V)),2.4);
@@ -190,6 +197,10 @@ const holoMat=(dark)=>new THREE.ShaderMaterial({side:THREE.DoubleSide,
   c+=uRim*fr*(.55+uGlass*.8);
   float scan=.93+.07*sin(vW.y*1.6-uT*5.);c*=mix(1.,scan,uScan);
   c=mix(c,c*.6+uRim*.35*fr,uGlass*.5);
+  #ifdef USE_COLOR
+  c=max(vC,vec3(.06))*(.3+.85*smoothstep(0.,1.,l+l2))+uRim*fr*(.4+uGlass*.5); // the file's own colours, lit, with a holo rim
+  c*=mix(1.,scan,uScan);
+  #endif
   gl_FragColor=vec4(c,1.);}`});
 const glowMat=new THREE.MeshBasicMaterial({color:0xffffff}),redMat=new THREE.MeshBasicMaterial({color:0xff4d3d});
 
@@ -209,7 +220,7 @@ function shadowOnto(sh,n,pt,keepN,keepPt){const d=-n.dot(pt),k=n.dot(LIGHT),l=LI
 const moteGeo=new THREE.BufferGeometry();{const a=new Float32Array(70*3);for(let i=0;i<a.length;i++)a[i]=Math.random();moteGeo.setAttribute('position',new THREE.BufferAttribute(a,3))}
 const motes=new THREE.Points(moteGeo,new THREE.PointsMaterial({size:2.2,sizeAttenuation:false,transparent:true,opacity:.5,depthWrite:false}));motes.frustumCulled=false;scene.add(motes);
 const spinner=new THREE.Group();pivot.add(spinner);
-const matA=holoMat(false),matD=holoMat(true);
+const matA=holoMat(false),matD=holoMat(true),matC=holoMat(false,true),MATS=[matA,matD,matC];
 
 /* ---------- built-in models (unit height = 1) ---------- */
 function buildPip(){
@@ -235,7 +246,7 @@ function buildKnot(){const g=new THREE.Group();const m=new THREE.Mesh(new THREE.
 function buildCrystal(){const g=new THREE.Group();const geo=new THREE.OctahedronGeometry(.3,0);geo.scale(1,1.6,1);const m=new THREE.Mesh(geo,matA);m.position.y=.52;g.add(m);
   for(let i=0;i<5;i++){const s=new THREE.Mesh(new THREE.OctahedronGeometry(.07,0),matA);const a=i/5*Math.PI*2;s.position.set(Math.cos(a)*.38,.5+.15*Math.sin(a*2),Math.sin(a)*.38);s.scale.y=1.6;s.userData.orbit=a;g.add(s)}return g}
 const BUILTIN=[{id:'pip',name:'Pip',sub:'Little robot, built in',make:buildPip},{id:'knot',name:'Knot',sub:'Trefoil sculpture',make:buildKnot},{id:'crystal',name:'Crystal',sub:'Floating gem with moons',make:buildCrystal}];
-let current=null,currentName='Pip',fileModel=null;
+let current=null,currentName='Pip';
 
 function setModel(obj,name){if(current){spinner.remove(current);current.traverse(o=>o.geometry?.dispose())}
   current=obj;currentName=name;spinner.add(obj);layout();log('model',name)}
@@ -248,38 +259,83 @@ function parseSTL(buf){const dv=new DataView(buf);
     for(let i=0;i<n;i++){const o=84+i*50+12;for(let k=0;k<9;k++)pos[i*9+k]=dv.getFloat32(o+k*4,true)}return pos}}
   const txt=new TextDecoder().decode(buf);const re=/vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)/g;const a=[];let m;
   while((m=re.exec(txt)))a.push(+m[1],+m[2],+m[3]);if(!a.length)throw new Error('No triangles found in this STL');return new Float32Array(a)}
-async function unzip(buf){const dv=new DataView(buf),u8=new Uint8Array(buf);let e=-1;
+async function unzip(buf,want){const dv=new DataView(buf),u8=new Uint8Array(buf);let e=-1;
   for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-66000);i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break}
   if(e<0)throw new Error('This 3MF is not a valid zip');const cnt=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const out={};const td=new TextDecoder();
   for(let i=0;i<cnt;i++){if(dv.getUint32(p,true)!==0x02014b50)break;const method=dv.getUint16(p+10,true),csize=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
     const name=td.decode(u8.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
-    if(!/\.model$/i.test(name))continue;const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true);const data=u8.slice(ds,ds+csize);
+    if(!want.test(name))continue;const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true);const data=u8.slice(ds,ds+csize);
     if(method===0)out[name]=td.decode(data);else if(method===8){const s=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));out[name]=await new Response(s).text()}}
   return out}
 function m3mf(str){const m=new THREE.Matrix4();if(!str)return m;const v=str.trim().split(/\s+/).map(Number);if(v.length!==12)return m;
   m.set(v[0],v[3],v[6],v[9], v[1],v[4],v[7],v[10], v[2],v[5],v[8],v[11], 0,0,0,1);return m}
-async function parse3MF(buf){const files=await unzip(buf);const objs={};let main=null;
-  for(const[path,xml]of Object.entries(files)){const doc=new DOMParser().parseFromString(xml,'application/xml');const key='/'+path.replace(/^\//,'');
-    if(/3dmodel\.model$/i.test(path)||!main)if(doc.getElementsByTagNameNS('*','build').length)main={key,doc};
-    for(const o of doc.getElementsByTagNameNS('*','object'))objs[key+'#'+o.getAttribute('id')]=o}
-  if(!main)throw new Error('No build section in this 3MF');const out=[];let tris=0;
-  const emit=(key,mat,depth)=>{const o=objs[key];if(!o||depth>8)return;const mesh=o.getElementsByTagNameNS('*','mesh')[0];
-    if(mesh){const vs=[...mesh.getElementsByTagNameNS('*','vertex')].map(v=>new V3(+v.getAttribute('x'),+v.getAttribute('y'),+v.getAttribute('z')).applyMatrix4(mat));
-      for(const t of mesh.getElementsByTagNameNS('*','triangle')){for(const a of['v1','v2','v3']){const p=vs[+t.getAttribute(a)];if(p)out.push(p.x,p.y,p.z)}tris++}}
-    const fileKey=key.split('#')[0];
-    for(const c of o.getElementsByTagNameNS('*','component')){const path=c.getAttribute('p:path')||c.getAttributeNS('*','path')||[...c.attributes].find(a=>/(^|:)path$/.test(a.name))?.value;
-      emit((path?('/'+path.replace(/^\//,'')):fileKey)+'#'+c.getAttribute('objectid'),mat.clone().multiply(m3mf(c.getAttribute('transform'))),depth+1)}};
-  for(const it of main.doc.getElementsByTagNameNS('*','item'))emit(main.key+'#'+it.getAttribute('objectid'),m3mf(it.getAttribute('transform')),0);
-  if(!out.length)throw new Error('No meshes found in this 3MF');log('3mf tris',tris);return new Float32Array(out)}
-function meshFromPositions(pos){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+const hexCol=h=>{h=String(h||'').replace('#','');return h.length<6?null:[0,2,4].map(i=>parseInt(h.substr(i,2),16)/255)};
+const PAINT={'4':0,'8':1,'0C':2,'1C':3,'2C':4,'3C':5,'4C':6,'5C':7}; // Bambu/Orca per-triangle paint codes -> filament index
+const tags=(el,n)=>el.getElementsByTagNameNS('*',n);
+/* Reads a 3MF into flat triangle positions and, when the file carries them, per-part colours.
+   Understands the core spec (build items, components, base materials, colour groups) and the Bambu/Orca
+   extras (filament colours per part, painted triangles, and the saved "assembly view" placement). */
+async function parse3MF(buf){const files=await unzip(buf,/\.model$|Metadata\/(model_settings|project_settings)\.config$/i);
+  const xml=t=>new DOMParser().parseFromString(t,'application/xml');const objs={},mats={};let main=null;
+  for(const[path,txt]of Object.entries(files)){if(!/\.model$/i.test(path))continue;const doc=xml(txt),key='/'+path.replace(/^\//,'');
+    if((/3dmodel\.model$/i.test(path)||!main)&&tags(doc,'build').length)main={key,doc};
+    for(const o of tags(doc,'object'))objs[key+'#'+o.getAttribute('id')]=o;
+    for(const g of tags(doc,'basematerials'))mats[key+'#'+g.getAttribute('id')]=[...tags(g,'base')].map(b=>hexCol(b.getAttribute('displaycolor')));
+    for(const g of tags(doc,'colorgroup'))mats[key+'#'+g.getAttribute('id')]=[...tags(g,'color')].map(b=>hexCol(b.getAttribute('color')))}
+  if(!main)throw new Error('No build section in this 3MF');
+  let fil=[];const ext={},asm={};
+  try{fil=(JSON.parse(files['Metadata/project_settings.config']).filament_colour||[]).map(hexCol)}catch(e){}
+  if(files['Metadata/model_settings.config']){const cfg=xml(files['Metadata/model_settings.config']);
+    const ex=el=>{for(const m of el.children)if(m.tagName==='metadata'&&m.getAttribute('key')==='extruder')return +m.getAttribute('value')-1};
+    for(const o of cfg.getElementsByTagName('object')){ext[o.getAttribute('id')]=ex(o);for(const p of o.getElementsByTagName('part')){const v=ex(p);if(v!==undefined)ext['p'+p.getAttribute('id')]=v}}
+    for(const a of cfg.getElementsByTagName('assemble_item')){const r=asm[a.getAttribute('object_id')]||={vol:{}},m=m3mf(a.getAttribute('transform'));
+      if(a.hasAttribute('volume_id'))r.vol[a.getAttribute('volume_id')]=m;else r.inst=m}}
+  const pick=(el,fk,pidA,idxA)=>{const pid=el.getAttribute(pidA);if(pid==null)return;return (mats[fk+'#'+pid]||[])[+(el.getAttribute(idxA)||0)]};
+  // pass 1: every mesh instance with its placement on the print bed and, if saved, in the assembly view
+  const leaves=[];
+  const walk=(key,mb,ma,depth,col)=>{const o=objs[key];if(!o||depth>8)return;const fk=key.split('#')[0];col=pick(o,fk,'pid','pindex')||col;
+    const mesh=tags(o,'mesh')[0];if(mesh)leaves.push({mesh,fk,mb,ma,col});let k=0;
+    for(const c of tags(o,'component')){const path=[...c.attributes].find(a=>/(^|:)path$/.test(a.name))?.value,id=c.getAttribute('objectid'),t=m3mf(c.getAttribute('transform'));
+      const top=depth===0&&asm[o.getAttribute('id')],va=top&&top.vol[k]||t;k++;
+      walk((path?'/'+path.replace(/^\//,''):fk)+'#'+id,mb.clone().multiply(t),ma&&ma.clone().multiply(va),depth+1,fil[ext['p'+id]]||col)}};
+  const items=[...tags(main.doc,'item')],useAsm=items.length>1&&items.every(it=>asm[it.getAttribute('objectid')]?.inst);
+  for(const it of items){const id=it.getAttribute('objectid');walk(main.key+'#'+id,m3mf(it.getAttribute('transform')),useAsm?asm[id].inst.clone():null,0,fil[ext[id]])}
+  let n=0;for(const l of leaves){const vs=tags(l.mesh,'vertex');l.v=new Float32Array(vs.length*3);const bb=new THREE.Box3();const p=new V3();
+    for(let i=0;i<vs.length;i++){const e=vs[i];p.set(+e.getAttribute('x'),+e.getAttribute('y'),+e.getAttribute('z'));l.v.set([p.x,p.y,p.z],i*3);bb.expandByPoint(p)}
+    l.bb=bb;l.t=tags(l.mesh,'triangle');n+=l.t.length}
+  if(!n)throw new Error('No meshes found in this 3MF');
+  // the tighter of the two layouts is the put-together one
+  const span=k=>{const b=new THREE.Box3();for(const l of leaves)b.union(l.bb.clone().applyMatrix4(l[k]));return b.getSize(new V3()).length()};
+  const lay=useAsm&&span('ma')<span('mb')*.8?'ma':'mb';
+  const pos=new Float32Array(n*9),col=new Float32Array(n*9);let o=0,hasCol=false;const p=new V3(),W=[1,1,1];
+  for(const l of leaves){const m=l[lay],v=l.v;if(l.col)hasCol=true;
+    for(const t of l.t){const pc=t.getAttribute('paint_color'),c=(pc&&fil[PAINT[pc]])||pick(t,l.fk,'pid','p1')||l.col||W;if(c!==W&&c!==l.col)hasCol=true;
+      for(const a of['v1','v2','v3']){const i=+t.getAttribute(a)*3;p.set(v[i],v[i+1],v[i+2]).applyMatrix4(m);pos[o]=p.x;pos[o+1]=p.y;pos[o+2]=p.z;col[o]=c[0];col[o+1]=c[1];col[o+2]=c[2];o+=3}}}
+  log('3mf',n,'tris',leaves.length,'parts',lay==='ma'?'assembly view':'print layout',hasCol?'coloured':'plain');
+  return{pos,col:hasCol?col:null,parts:leaves.length,kit:leaves.length>2&&lay==='mb'&&items.length>2}}
+function meshFromPositions(pos,col){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  if(col)g.setAttribute('color',new THREE.BufferAttribute(col,3));
   g.rotateX(-Math.PI/2);g.computeBoundingBox();const b=g.boundingBox,sz=new V3();b.getSize(sz);const c=new V3();b.getCenter(c);
   g.translate(-c.x,-b.min.y,-c.z);const k=1/Math.max(sz.y,sz.x*.75,sz.z*.75,1e-6);g.scale(k,k,k);g.computeVertexNormals();
-  const m=new THREE.Mesh(g,matA);m.userData.own=true;const grp=new THREE.Group();grp.add(m);return grp}
+  const grp=new THREE.Group();grp.add(new THREE.Mesh(g,col?matC:matA));return grp}
+
+/* ---------- My models: imported files are kept on this device only (IndexedDB), never uploaded ---------- */
+const DB={open(){return new Promise((res,rej)=>{const r=indexedDB.open('duholo',1);r.onupgradeneeded=()=>r.result.createObjectStore('models',{keyPath:'name'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})},
+  async tx(mode,fn){const db=await this.open();return new Promise((res,rej)=>{const t=db.transaction('models',mode),q=fn(t.objectStore('models'));t.oncomplete=()=>{db.close();res(q.result)};t.onerror=t.onabort=()=>{db.close();rej(t.error)}})},
+  put(m){return this.tx('readwrite',s=>s.put(m))},get(n){return this.tx('readonly',s=>s.get(n))},del(n){return this.tx('readwrite',s=>s.delete(n))},names(){return this.tx('readonly',s=>s.getAllKeys())}};
+let saved=[];
+async function refreshSaved(){try{saved=await DB.names()}catch(e){saved=[]}renderCards()}
+async function showSaved(name){try{const r=await DB.get(name);if(!r)throw new Error('not found');
+    setModel(meshFromPositions(new Float32Array(r.pos),r.col&&new Float32Array(r.col)),name);S.model='file:'+name;save();renderCards();return true}
+  catch(e){log('saved fail',name,e.message);return false}}
 async function loadFile(f){if(!/\.(stl|3mf)$/i.test(f.name))return toast('Duholo opens .stl and .3mf files. That one is '+(f.name.split('.').pop()||'unknown')+'.',5000);
-  toast('Opening '+f.name+'…',8000);try{const buf=await f.arrayBuffer();
-  const pos=/\.3mf$/i.test(f.name)?await parse3MF(buf):parseSTL(buf);const tris=pos.length/9;
-  fileModel={name:f.name,make:()=>meshFromPositions(pos.slice())};setModel(fileModel.make(),f.name);S.model='file';renderCards();closeAll();
-  toast(f.name+' · '+tris.toLocaleString()+' triangles');log('loaded',f.name,tris)}catch(e){toast('Could not open that file: '+e.message,6000);log('load fail',e.message)}}
+  toast('Opening '+f.name+'…',15000);await new Promise(r=>setTimeout(r,50));
+  try{const buf=await f.arrayBuffer(),name=f.name.replace(/\.(stl|3mf)$/i,'');
+    const r=/\.3mf$/i.test(f.name)?await parse3MF(buf):{pos:parseSTL(buf)},tris=r.pos.length/9;
+    let kept=true;try{await DB.put({name,pos:r.pos.slice().buffer,col:r.col?r.col.buffer:null,tris,added:Date.now()})}catch(e){kept=false;log('save fail',e.message)}
+    setModel(meshFromPositions(r.pos,r.col),name);S.model='file:'+name;save();await refreshSaved();closeAll();
+    toast(name+' · '+tris.toLocaleString()+' triangles'+(r.kit?'. This file is a print kit: '+r.parts+' separate parts laid out for printing, so they show side by side.':'')+(kept?'':' (Could not keep it on this phone.)'),r.kit?9000:4000);
+    log('loaded',f.name,tris)}catch(e){toast('Could not open that file: '+e.message,6000);log('load fail',e.message)}}
 $('file').addEventListener('change',e=>{const f=e.target.files[0];if(f)loadFile(f);e.target.value=''});
 document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f)loadFile(f)});
 
@@ -288,6 +344,10 @@ const UP=new V3(0,1,0);
 const G={W:1,H:1,foldPx:0,pxmm:1,wm:100,wallH:60,floorD:60,wdir:new V3(),wn:new V3(),scr:[],pivot:new V3(),size:60,flat:false};
 function basisPlace(mesh,pa,vr,vu,w,h){const vn=new V3().crossVectors(vr,vu).normalize();const m=new THREE.Matrix4().makeBasis(vr.clone().multiplyScalar(w),vu.clone().multiplyScalar(h),vn);
   const c=pa.clone().addScaledVector(vr,w/2).addScaledVector(vu,h/2);m.setPosition(c);mesh.matrix.copy(m);mesh.matrixWorldNeedsUpdate=true;mesh.material.uniforms.uSize.value.set(w,h)}
+/* Where the crease falls on the page. Full screen it is the middle. In Safari the address and tab bars sit
+   above the page, so the crease (middle of the glass) is higher than the middle of the page. */
+function autoFoldFrac(){const H=innerHeight,sw=screen.width,sh=screen.height,SH=Math.abs(sw-innerWidth)<=Math.abs(sh-innerWidth)?sh:sw;
+  if(!navigator.maxTouchPoints||!(SH>H+4))return .5;return THREE.MathUtils.clamp((H-SH/2)/H,.3,.7)}
 function layout(){const W=innerWidth,H=innerHeight;G.W=W;G.H=H;renderer.setSize(W,H,false);
   const sw=screen.width,sh=screen.height;G.pxmm=Math.hypot(sw,sh)/(S.diag*25.4);G.flat=S.mode==='flat';
   G.wm=W/G.pxmm;const th=THREE.MathUtils.degToRad(S.fold);
@@ -296,7 +356,7 @@ function layout(){const W=innerWidth,H=innerHeight;G.W=W;G.H=H;renderer.setSize(
     const D=Math.min(G.wm,G.wallH)*.9,y0=G.wallH*.2;basisPlace(wallMesh,new V3(-G.wm/2,y0,-D),new V3(1,0,0),new V3(0,1,0),G.wm,G.wallH-y0);
     basisPlace(floorMesh,new V3(-G.wm/2,y0,0),new V3(1,0,0),new V3(0,0,-1),G.wm,D);G.pivot.set(0,y0,-D*.5);G.size=Math.min(G.wallH*.42,D*.8);
     G.floorPt=new V3(0,y0,0);G.wallPt=new V3(0,0,-D);motes.position.set(-G.wm*.45,y0+3,-D*.95);motes.scale.set(G.wm*.9,G.size*1.5,D*.9)}
-  else{G.foldPx=Math.round(H*S.foldFrac);G.wallH=G.foldPx/G.pxmm;G.floorD=(H-G.foldPx)/G.pxmm;
+  else{G.foldPx=Math.round(H*(S.foldAuto?autoFoldFrac():S.foldFrac));G.wallH=G.foldPx/G.pxmm;G.floorD=(H-G.foldPx)/G.pxmm;
     G.wdir.set(0,Math.sin(th),Math.cos(th));G.wn.set(0,-Math.cos(th),Math.sin(th));
     const wpa=new V3(-G.wm/2,0,0),wpb=new V3(G.wm/2,0,0),wpc=wpa.clone().addScaledVector(G.wdir,G.wallH);
     const fpa=new V3(-G.wm/2,0,G.floorD),fpb=new V3(G.wm/2,0,G.floorD),fpc=new V3(-G.wm/2,0,0);
@@ -324,9 +384,10 @@ function orbitEye(){const c=G.pivot.clone();c.y+=G.size*.4;const cp=Math.cos(orb
 class OneEuro{constructor(mc=1.2,b=.02){this.mc=mc;this.b=b;this.x=null;this.dx=0;this.t=0}
   f(x,t){if(this.x===null){this.x=x;this.t=t;return x}const dt=Math.max((t-this.t)/1000,1e-3);this.t=t;const a=c=>1/(1+1/(2*Math.PI*c*dt));
     const dx=(x-this.x)/dt;this.dx+=a(1)*(dx-this.dx);const c=this.mc+this.b*Math.abs(this.dx);this.x+=a(c)*(x-this.x);return this.x}}
-const LEAD=.04;
+const LEAD=.03;
 const filt=[new OneEuro(),new OneEuro(),new OneEuro(.8,.01)];
-const T={gen:0,on:false,ok:false,lm:null,video:$('cam'),last:0,fps:0,frames:0,fpsT:0,ipd:0,raw:null,lost:0,err:''};
+const _e=new V3();
+const T={rej:0,lostAt:0,gen:0,on:false,ok:false,lm:null,video:$('cam'),last:0,fps:0,frames:0,fpsT:0,ipd:0,raw:null,lost:0,err:''};
 function camLocal(){const w=G.wm,h=G.wallH,e=6;return({tl:[-w/2+e,h-e],tc:[0,h-e],tr:[w/2-e,h-e],ml:[-w/2+e,h*.5],mr:[w/2-e,h*.5]})[S.camAt]||[0,h-e]}
 async function startTracking(){if(T.on)return;T.on=true;const gen=++T.gen,stale=()=>gen!==T.gen;setLed('wait');toast('Starting the camera…',6000);
   try{if(!navigator.mediaDevices?.getUserMedia)throw new Error('This browser has no camera access here');
@@ -349,16 +410,20 @@ function trackStep(now){const v=T.video;if(!T.lm||v.readyState<2||v.currentTime=
   T.frames++;if(now-T.fpsT>1000){T.fps=T.frames;T.frames=0;T.fpsT=now}
   const vw=v.videoWidth,vh=v.videoHeight,L=r.faceLandmarks&&r.faceLandmarks[0];
   if(S.preview){dbg.drawImage(v,0,0,160,120)}
-  if(!L){T.ok=false;T.lost++;setLed('wait');return}
+  if(!L){if(T.ok)T.lostAt=now;T.ok=false;T.lost++;setLed('wait');return}
   const p=i=>L[i]?[L[i].x*vw,L[i].y*vh]:null;const a=p(468)||mid(p(33),p(133)),b=p(473)||mid(p(362),p(263));
   let u=(a[0]+b[0])/2,vv=(a[1]+b[1])/2;const ipd=Math.hypot(a[0]-b[0],a[1]-b[1]);T.ipd=ipd;
   if(S.eyeSel!=='both'){const sg=S.flipX?1:-1,hi=sg*a[0]>sg*b[0]?a:b,e=S.eyeSel==='right'?hi:(hi===a?b:a);u=e[0];vv=e[1]} // viewer's right eye sits further right on screen
-  const f=(vw/2)/Math.tan(THREE.MathUtils.degToRad(S.fov)/2);const Z=f*63/Math.max(ipd,1)*S.depthK;
+  const f=(vw/2)/Math.tan(THREE.MathUtils.degToRad(S.fov)/2);const Z=THREE.MathUtils.clamp(f*63/Math.max(ipd,1)*S.depthK,180,900);
   let X=-(u-vw/2)/f*Z,Y=-(vv-vh/2)/f*Z;if(S.flipX)X=-X;if(S.flipY)Y=-Y;
-  const [cx,cy]=camLocal();const loc=new V3(cx+X+S.offX,cy+Y+S.offY,Z);T.raw=loc.clone();
+  const [cx,cy]=camLocal();const loc=new V3(cx+X+S.offX,cy+Y+S.offY,Z);
+  // one wild reading (a blink, a second face, motion blur) must not throw the whole scene: ignore jumps unless they persist
+  if(T.raw&&T.ok&&loc.distanceTo(T.raw)>140&&++T.rej<5)return;T.rej=0;T.raw=loc.clone();
   const w=new V3(loc.x,0,0).addScaledVector(G.wdir,loc.y).addScaledVector(G.wn,loc.z);
   eyeT.set(filt[0].f(w.x,now),filt[1].f(w.y,now),filt[2].f(w.z,now));
-  eyeT.x+=filt[0].dx*LEAD;eyeT.y+=filt[1].dx*LEAD;T.ok=true; // lead the head a little to hide camera lagT.lost=0;setLed('on');
+  eyeT.x+=THREE.MathUtils.clamp(filt[0].dx*LEAD,-12,12);eyeT.y+=THREE.MathUtils.clamp(filt[1].dx*LEAD,-12,12);
+  // a very low or very close eye stretches the floor picture without limit, so keep the eye in a sane zone
+  eyeT.y=Math.max(eyeT.y,G.floorPt.y+90);const dW=G.wn.dot(_e.copy(eyeT).sub(G.wallPt));if(dW<140)eyeT.addScaledVector(G.wn,140-dW);T.ok=true; // lead the head a little to hide camera lagT.lost=0;setLed('on');
   if(S.preview){dbg.fillStyle='#3cff6e';for(const q of[a,b])dbg.fillRect(q[0]/vw*160-2,q[1]/vh*120-2,4,4)}}
 function mid(a,b){return[(a[0]+b[0])/2,(a[1]+b[1])/2]}
 
@@ -436,29 +501,31 @@ $('gear').onclick=()=>{syncSettings();openLayer('settings')};
 $('libBtn').onclick=()=>{renderCards();openLayer('library')};
 for(const el of document.querySelectorAll('[data-close]'))el.onclick=closeAll;
 $('openFile').onclick=()=>$('file').click();
-function renderCards(){const items=[...BUILTIN];if(fileModel)items.push({id:'file',name:fileModel.name,sub:'Your file'});
-  $('cards').innerHTML=items.map(b=>`<button class="card${S.model===b.id?' on':''}" data-id="${b.id}"><b></b><span></span></button>`).join('');
-  [...$('cards').children].forEach((c,i)=>{c.querySelector('b').textContent=items[i].name;c.querySelector('span').textContent=items[i].sub;
-    c.onclick=()=>{if(items[i].id==='file'){S.model='file';setModel(fileModel.make(),fileModel.name);renderCards()}else useBuiltin(items[i].id);closeAll()}})}
+function renderCards(){const items=[...BUILTIN,...saved.map(n=>({id:'file:'+n,name:n,sub:'On this phone',saved:n}))];
+  $('cards').innerHTML=items.map(b=>`<button class="card${S.model===b.id?' on':''}"><b></b><span></span></button>`).join('');
+  [...$('cards').children].forEach((c,i)=>{const it=items[i];c.querySelector('b').textContent=it.name;c.querySelector('span').textContent=it.sub;
+    c.onclick=async()=>{closeAll();if(!it.saved)return useBuiltin(it.id);toast('Opening '+it.name+'…');if(!await showSaved(it.saved))toast('That model is no longer saved on this phone.')}});
+  const rm=$('removeRow');rm.innerHTML=saved.map(()=>'<button></button>').join('');rm.style.display=saved.length?'flex':'none';
+  [...rm.children].forEach((b,i)=>{b.textContent='Remove '+saved[i];b.onclick=async()=>{const n=saved[i];try{await DB.del(n)}catch(e){}if(S.model==='file:'+n)useBuiltin('pip');await refreshSaved();toast('Removed '+n+' from this phone.')}})}
 
 /* ---------- settings sheet ---------- */
 const outOf=id=>$('o'+id.slice(1));
 const rng=(id,key,fmt,after)=>{const el=$(id);el.oninput=()=>{S[key]=+el.value;outOf(id).textContent=fmt(S[key]);save();(after||layout)()}};
-rng('sFold','fold',v=>v+'°',()=>{S.autoFold=0;layout();syncSettings()});rng('sFoldPos','foldFrac',v=>Math.round(v*100)+'%',()=>{layout();const fl=$('foldLine');fl.style.top=G.foldPx+'px';fl.style.display='block';clearTimeout(fl.t);fl.t=setTimeout(()=>fl.style.display='none',2500)});rng('sDiag','diag',v=>v.toFixed(1)+'"');rng('sFov','fov',v=>v+'°',()=>{});
+rng('sFold','fold',v=>v+'°',()=>{S.autoFold=0;layout();syncSettings()});rng('sFoldPos','foldFrac',v=>Math.round(v*100)+'%',()=>{S.foldAuto=0;layout();const fl=$('foldLine');fl.style.top=G.foldPx+'px';fl.style.display='block';clearTimeout(fl.t);fl.t=setTimeout(()=>fl.style.display='none',2500)});rng('sDiag','diag',v=>v.toFixed(1)+'"');rng('sFov','fov',v=>v+'°',()=>{});
 const seg=(id,set)=>{for(const b of $(id).children)b.onclick=()=>{set(b.dataset.v);save();syncSettings();layout()}};
 seg('segTheme',v=>{S.theme=v;applyTheme()});seg('segSpin',v=>S.spin=+v);
 seg('segTrack',v=>{if(v==='cam')startTracking();else{stopTracking();S.track='touch'}});
 seg('segCam',v=>S.camAt=v);seg('segFlip',v=>{if(v==='x')S.flipX=!S.flipX;else S.flipY=!S.flipY});
 seg('segPrev',v=>S.preview=+v);seg('segEye',v=>S.eyeSel=v);seg('segAuto',v=>{S.autoFold=+v;if(S.autoFold)startMotion()});
 function syncSettings(){const set=(id,v,o)=>{$(id).value=v;outOf(id).textContent=o};
-  set('sFold',S.fold,S.fold+'°');set('sFoldPos',S.foldFrac,Math.round(S.foldFrac*100)+'%');set('sDiag',S.diag,(+S.diag).toFixed(1)+'"');set('sFov',S.fov,S.fov+'°');
+  set('sFold',S.fold,S.fold+'°');{const ff=S.foldAuto?autoFoldFrac():S.foldFrac;set('sFoldPos',ff,(S.foldAuto?'auto ':'')+Math.round(ff*100)+'%')}set('sDiag',S.diag,(+S.diag).toFixed(1)+'"');set('sFov',S.fov,S.fov+'°');
   const on=(id,f)=>{for(const b of $(id).children)b.classList.toggle('on',f(b.dataset.v))};
   on('segTheme',v=>v===S.theme);on('segSpin',v=>+v===+S.spin);on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);on('segEye',v=>v===S.eyeSel);on('segAuto',v=>+v===+S.autoFold);
   $('camBox').classList.toggle('show',!!S.preview&&T.on);updateAngleUI()}
 $('calCenter').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.offX-=T.raw.x;save();toast('Centred. Left and right should now line up.')};
 $('calDist').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.depthK*=400/T.raw.z;save();toast('Distance calibrated to 40 cm.')};
 $('reset').onclick=()=>{S={...DEF,mode:S.mode,track:T.on?'cam':'touch',hintedHome:S.hintedHome};save();applyTheme();syncSettings();layout();toast('Settings reset.')};
-function diagText(){return JSON.stringify({app:'duholo-web 0.3.1',standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
+function diagText(){return JSON.stringify({app:'duholo-web 0.4',foldFracUsed:+(G.foldPx/G.H).toFixed(3),standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
   orient:screen.orientation?.type,pxPerMm:+G.pxmm.toFixed(3),stageMm:{w:+G.wm.toFixed(1),wall:+G.wallH.toFixed(1),floor:+G.floorD.toFixed(1)},settings:S,
   motion:{on:M.on,angle:M.ang&&+M.ang.toFixed(1),events:M.n,err:M.err},
   tracking:{on:T.on,ok:T.ok,fps:T.fps,ipdPx:+T.ipd.toFixed(1),video:[T.video.videoWidth,T.video.videoHeight],eyeLocalMm:T.raw&&T.raw.toArray().map(n=>+n.toFixed(1)),err:T.err},
@@ -468,17 +535,17 @@ $('copyDiag').onclick=async()=>{const t=diagText();const ta=$('diag');ta.value=t
 
 /* ---------- theme & loop ---------- */
 function applyTheme(){const t=THEMES[S.theme]||THEMES.blue;for(const m of[wallMesh.material,floorMesh.material]){m.uniforms.uCol.value.copy(t.dot);m.uniforms.uRing.value.copy(t.ring)}
-  for(const m of[matA,matD]){m.uniforms.uLo.value.copy(t.lo);m.uniforms.uHi.value.copy(t.hi);m.uniforms.uRim.value.copy(t.rim);m.uniforms.uGlass.value=t.glass}
+  for(const m of MATS){m.uniforms.uLo.value.copy(t.lo);m.uniforms.uHi.value.copy(t.hi);m.uniforms.uRim.value.copy(t.rim);m.uniforms.uGlass.value=t.glass}
   motes.material.color.copy(t.rim);glowMat.color.set(S.theme==='cyan'?'#c8fbff':'#dff3ff')}
 let statusT=0;
 function frame(now){requestAnimationFrame(frame);const dt=Math.min(clock.getDelta(),.1),t=RM?0:clock.elapsedTime;
   if(T.on)trackStep(now);
-  if(!(T.on&&(T.ok||T.lost<45)))orbitEye(); // hold the last eye briefly when the face drops out
+  if(!(T.on&&(T.ok||now-T.lostAt<1500)))orbitEye(); // hold the last eye for a moment when the face drops out, then ease to a default view
   eye.lerp(eyeT,1-Math.pow(T.on&&T.ok?1e-7:.0005,dt));
   if(S.spin)S.rot+=dt*.35;spinner.rotation.y=S.rot;if(S.spin)spinTicks();
   if(current)current.traverse(o=>{if(o.userData.orbit!==undefined){const a=o.userData.orbit+t*.8;o.position.set(Math.cos(a)*.38,.5+.12*Math.sin(a*2),Math.sin(a)*.38);o.rotation.y=t}});
   if(current)pivot.position.y=G.pivot.y+(S.model==='knot'||S.model==='crystal'?Math.sin(t*1.3)*G.size*.02:0);
-  for(const m of[matA,matD])m.uniforms.uT.value=t;
+  for(const m of MATS)m.uniforms.uT.value=t;
   // glow & shadow under the model, in each plane's local mm coordinates
   const R=G.size*S.scale*.32;const fu=floorMesh.material.uniforms,wu=wallMesh.material.uniforms;fu.uT.value=t;
   if(G.flat){fu.uGlow.value.set(G.wm/2+G.pivot.x,-G.pivot.z);wu.uGlow.value.set(G.wm/2,G.size*S.scale*.4)}
@@ -496,10 +563,11 @@ function frame(now){requestAnimationFrame(frame);const dt=Math.min(clock.getDelt
 
 /* ---------- boot ---------- */
 addEventListener('resize',()=>layout());screen.orientation?.addEventListener?.('change',()=>setTimeout(layout,200));
-if(S.model==='file')S.model='pip';S.track='touch'; // camera needs a tap to start, so every visit begins in finger mode
+const wanted=String(S.model).startsWith('file:')?S.model.slice(5):null;if(wanted)S.model='pip';S.track='touch'; // camera needs a tap to start, so every visit begins in finger mode
 applyTheme();syncSettings();useBuiltin(S.model);
 $('setup').classList.add('open');requestAnimationFrame(frame);
-window.__duholo={G,S,offAxis,parseSTL,parse3MF,meshFromPositions,eye,diagText};
+refreshSaved().then(()=>{if(wanted&&saved.includes(wanted))showSaved(wanted)});
+window.__duholo={G,S,offAxis,parseSTL,parse3MF,meshFromPositions,loadFile,eye,diagText};
 }
 </script>
 </body>
