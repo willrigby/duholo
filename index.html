@@ -339,8 +339,8 @@ async function startTracking(){if(T.on)return;T.on=true;const gen=++T.gen,stale=
     let lm;try{lm=await vis.FaceLandmarker.createFromOptions(fs,opt('GPU'))}catch(e){log('gpu fail',e.message);lm=await vis.FaceLandmarker.createFromOptions(fs,opt('CPU'))}
     if(stale()){lm.close?.();return}T.lm=lm;
     S.track='cam';save();syncSettings();toast('Eye tracking on. Move your head to look around.');log('tracker ready')}
-  catch(e){if(stale())return;stopTracking();T.err=e.message||String(e);S.track='touch';syncSettings();
-    toast((/denied|allowed|permission/i.test(T.err)?'Camera permission was refused. ':'Camera not available here. ')+'Drag with a finger to look around.',6000);log('track fail',T.err)}}
+  catch(e){if(stale())return;stopTracking();T.err=(e.name||'Error')+': '+(e.message||e);S.track='touch';syncSettings();
+    toast((/denied|allowed|permission/i.test(T.err)?'The camera was blocked. Allow camera access for this site, then tap the home button and start again. ':'Camera not available here ('+(e.name||'error')+'). ')+'Drag with a finger for now.',9000);log('track fail',T.err)}}
 function stopTracking(){T.gen++;T.on=false;T.ok=false;T.lm?.close?.();T.lm=null;const s=T.video.srcObject;if(s)s.getTracks().forEach(t=>t.stop());T.video.srcObject=null;setLed('')}
 function setLed(c){const l=$('led');l.className=c;l.setAttribute('aria-label',{on:'Eye tracking: following you',wait:'Eye tracking: looking for you'}[c]||'Eye tracking off')}
 const dbg=$('camDbg').getContext('2d');
@@ -423,9 +423,10 @@ function setFold(v){S.autoFold=0;S.fold=THREE.MathUtils.clamp(Math.round(v),90,1
 $('fMinus').onclick=()=>setFold(S.fold-5);$('fPlus').onclick=()=>setFold(S.fold+5);
 function closeAll(){for(const l of document.querySelectorAll('.layer'))l.classList.remove('open')}
 function openLayer(id){closeAll();const l=$(id);l.classList.add('open');setTimeout(()=>l.querySelector('button')?.focus({preventScroll:true}),30)}
-function enter(mode,track){S.mode=mode;save();closeAll();layout();orbit={yaw:0,pitch:mode==='flat'?.5:.55,r:mode==='flat'?380:430};
-  if(S.autoFold&&mode==='stage')startMotion();
-  if(track)startTracking();else{stopTracking();S.track='touch';syncSettings();toast('Drag anywhere on the stage to move your viewpoint.')}
+async function enter(mode,track){S.mode=mode;save();closeAll();layout();orbit={yaw:0,pitch:mode==='flat'?.5:.55,r:mode==='flat'?380:430};
+  // iOS refuses a camera request made while the motion prompt is still open, so ask one at a time
+  const motion=S.autoFold&&mode==='stage'?startMotion():null;
+  if(track){await motion;startTracking()}else{stopTracking();S.track='touch';syncSettings();toast('Drag anywhere on the stage to move your viewpoint.')}
   if(mode!=='stage')return;
   if(innerWidth>innerHeight*1.05)toast('Tip: turn the phone so the fold runs left to right.',5000);
   else if(!navigator.standalone&&!matchMedia('(display-mode: standalone)').matches&&!S.hintedHome){S.hintedHome=1;save();setTimeout(()=>toast('For the best fit, use Share, then Add to Home Screen. Or line up Fold position in Settings.',6000),3500)}}
@@ -457,7 +458,7 @@ function syncSettings(){const set=(id,v,o)=>{$(id).value=v;outOf(id).textContent
 $('calCenter').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.offX-=T.raw.x;save();toast('Centred. Left and right should now line up.')};
 $('calDist').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.depthK*=400/T.raw.z;save();toast('Distance calibrated to 40 cm.')};
 $('reset').onclick=()=>{S={...DEF,mode:S.mode,track:T.on?'cam':'touch',hintedHome:S.hintedHome};save();applyTheme();syncSettings();layout();toast('Settings reset.')};
-function diagText(){return JSON.stringify({app:'duholo-web 0.3',standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
+function diagText(){return JSON.stringify({app:'duholo-web 0.3.1',standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
   orient:screen.orientation?.type,pxPerMm:+G.pxmm.toFixed(3),stageMm:{w:+G.wm.toFixed(1),wall:+G.wallH.toFixed(1),floor:+G.floorD.toFixed(1)},settings:S,
   motion:{on:M.on,angle:M.ang&&+M.ang.toFixed(1),events:M.n,err:M.err},
   tracking:{on:T.on,ok:T.ok,fps:T.fps,ipdPx:+T.ipd.toFixed(1),video:[T.video.videoWidth,T.video.videoHeight],eyeLocalMm:T.raw&&T.raw.toArray().map(n=>+n.toFixed(1)),err:T.err},
