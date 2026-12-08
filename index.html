@@ -27,8 +27,10 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 .round:focus-visible,.btn:focus-visible{outline:3px solid #8fb0ff;outline-offset:2px}
 #gear{left:calc(14px + env(safe-area-inset-left));top:calc(14px + env(safe-area-inset-top))}
 #angle{position:fixed;left:calc(10px + env(safe-area-inset-left));top:calc(70px + env(safe-area-inset-top));min-width:56px;padding:3px 10px;border-radius:12px;background:var(--frost);color:#1b2240;font-size:13px;font-weight:600;text-align:center}
-#led{position:fixed;left:calc(33px + env(safe-area-inset-left));top:calc(100px + env(safe-area-inset-top));width:9px;height:9px;border-radius:50%;background:#444;box-shadow:0 0 6px #000}
-#led.on{background:#3cff6e;box-shadow:0 0 10px #3cff6e}
+.round.sm{width:44px;height:44px}.round.sm svg{width:22px;height:22px}
+.round.act{background:#3d6bff;color:#fff}.round.act2{background:#bcd0ff}
+#led{left:calc(16px + env(safe-area-inset-left));top:calc(102px + env(safe-area-inset-top));background:rgba(235,240,255,.45)}
+#led.on{background:#3cff6e;box-shadow:0 0 14px #3cff6e}
 #led.wait{background:#ffb020}
 #status{position:fixed;right:calc(14px + env(safe-area-inset-right));top:calc(16px + env(safe-area-inset-top));font-size:12px;color:var(--dim);text-align:right;pointer-events:none;text-shadow:0 1px 3px #000}
 #zoom{position:fixed;width:44px;border-radius:22px;background:var(--frost);touch-action:none}
@@ -84,7 +86,9 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 
 <button class="round" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
 <div id="angle">115°</div>
-<div id="led" role="img" aria-label="Eye tracking off"></div>
+<button class="round sm" id="led" aria-label="Eye tracking off. Tap to turn the camera on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+<button class="round sm" id="autoTurn" aria-label="Auto turn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg></button>
+<button class="round sm" id="autoZoom" aria-label="Auto zoom"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/></svg></button>
 <div id="status"></div>
 <div id="camBox"><canvas id="camDbg" width="160" height="120"></canvas></div>
 <div id="zoom" aria-label="Model size" role="slider" tabindex="0" aria-valuemin="40" aria-valuemax="200" aria-valuenow="100"><b style="top:6px">+</b><i></i><b style="bottom:6px">−</b></div>
@@ -119,7 +123,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
   <div class="row"><label for="sFoldPos">Fold position on screen</label><input type="range" id="sFoldPos" min="0.3" max="0.7" step="0.005"><output id="oFoldPos"></output></div>
   <div class="row"><label for="sDiag">Screen size (inches, diagonal)</label><input type="range" id="sDiag" min="5" max="13" step="0.1"><output id="oDiag"></output></div>
   <div class="row"><label>Look</label><div class="seg" id="segTheme"><button data-v="blue">Classic blue</button><button data-v="cyan">Cyan glow</button></div></div>
-  <div class="row"><label>Turntable</label><div class="seg" id="segSpin"><button data-v="0">Still</button><button data-v="1">Slow spin</button></div></div>
+  <div class="row"><label>Auto turn</label><div class="seg" id="segSpin"><button data-v="drone">Drone flyby</button><button data-v="spin">Flat spin</button><button data-v="off">Off</button></div></div>
   <h3>EYE TRACKING</h3>
   <div class="row"><label>Tracking</label><div class="seg" id="segTrack"><button data-v="cam">Camera</button><button data-v="touch">Finger drag</button></div></div>
   <div class="row"><label>Draw the view for</label><div class="seg" id="segEye"><button data-v="both">Both eyes</button><button data-v="left">Left eye</button><button data-v="right">Right eye</button></div></div>
@@ -152,8 +156,8 @@ window.addEventListener('error',e=>log('ERR',e.message));
 if(!window.THREE){document.body.innerHTML='<p style="padding:24px">The 3D library did not load. Check your connection and reload.</p>';throw new Error('no three')}
 
 /* ---------- settings ---------- */
-const DEF={ver:2,foldAuto:1,fold:115,foldFrac:0.5,diag:7.6,theme:'blue',spin:1,track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage',autoFold:1,eyeSel:'both'};
-let S={...DEF};try{const old=JSON.parse(localStorage.getItem('duholo.v1')||'{}');Object.assign(S,old);if(old.fold&&!old.ver){S.spin=1;S.ver=2}}catch(e){}
+const DEF={ver:3,auto:'drone',autoZoom:0,pitch:0,foldAuto:1,fold:115,foldFrac:0.5,diag:7.6,theme:'blue',track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage',autoFold:1,eyeSel:'both'};
+let S={...DEF};try{const old=JSON.parse(localStorage.getItem('duholo.v1')||'{}');Object.assign(S,old);if(old.fold&&!(old.ver>=3)){S.auto='drone';S.ver=3}delete S.spin}catch(e){}
 let saveT;function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('duholo.v1',JSON.stringify(S))}catch(e){}},300)}
 
 /* ---------- renderer & scene ---------- */
@@ -219,7 +223,8 @@ function shadowOnto(sh,n,pt,keepN,keepPt){const d=-n.dot(pt),k=n.dot(LIGHT),l=LI
 /* floating specks give the eye something at many depths to compare */
 const moteGeo=new THREE.BufferGeometry();{const a=new Float32Array(70*3);for(let i=0;i<a.length;i++)a[i]=Math.random();moteGeo.setAttribute('position',new THREE.BufferAttribute(a,3))}
 const motes=new THREE.Points(moteGeo,new THREE.PointsMaterial({size:2.2,sizeAttenuation:false,transparent:true,opacity:.5,depthWrite:false}));motes.frustumCulled=false;scene.add(motes);
-const spinner=new THREE.Group();pivot.add(spinner);
+/* pivot (place+size) > tilt (leans the model about its middle) > spinner (turntable) */
+const tilt=new THREE.Group();tilt.position.y=.5;pivot.add(tilt);const spinner=new THREE.Group();spinner.position.y=-.5;tilt.add(spinner);let pitch=0;
 const matA=holoMat(false),matD=holoMat(true),matC=holoMat(false,true),MATS=[matA,matD,matC];
 
 /* ---------- built-in models (unit height = 1) ---------- */
@@ -399,11 +404,11 @@ async function startTracking(){if(T.on)return;T.on=true;const gen=++T.gen,stale=
     const opt=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',delegate:d},runningMode:'VIDEO',numFaces:1});
     let lm;try{lm=await vis.FaceLandmarker.createFromOptions(fs,opt('GPU'))}catch(e){log('gpu fail',e.message);lm=await vis.FaceLandmarker.createFromOptions(fs,opt('CPU'))}
     if(stale()){lm.close?.();return}T.lm=lm;
-    S.track='cam';save();syncSettings();toast('Eye tracking on. Move your head to look around.');log('tracker ready')}
+    T.lostAt=performance.now();S.track='cam';save();syncSettings();toast('Eye tracking on. Move your head to look around.');log('tracker ready')}
   catch(e){if(stale())return;stopTracking();T.err=(e.name||'Error')+': '+(e.message||e);S.track='touch';syncSettings();
     toast((/denied|allowed|permission/i.test(T.err)?'The camera was blocked. Allow camera access for this site, then tap the home button and start again. ':'Camera not available here ('+(e.name||'error')+'). ')+'Drag with a finger for now.',9000);log('track fail',T.err)}}
 function stopTracking(){T.gen++;T.on=false;T.ok=false;T.lm?.close?.();T.lm=null;const s=T.video.srcObject;if(s)s.getTracks().forEach(t=>t.stop());T.video.srcObject=null;setLed('')}
-function setLed(c){const l=$('led');l.className=c;l.setAttribute('aria-label',{on:'Eye tracking: following you',wait:'Eye tracking: looking for you'}[c]||'Eye tracking off')}
+function setLed(c){const l=$('led');l.className='round sm '+c;l.setAttribute('aria-label',({on:'Eye tracking: following you',wait:'Eye tracking: looking for you'}[c]||'Eye tracking off')+'. Tap to turn the camera '+(c?'off':'on'))}
 const dbg=$('camDbg').getContext('2d');
 function trackStep(now){const v=T.video;if(!T.lm||v.readyState<2||v.currentTime===T.last)return;T.last=v.currentTime;
   let r;try{r=T.lm.detectForVideo(v,now)}catch(e){T.err=e.message;return}
@@ -447,17 +452,19 @@ const zoom=$('zoom'),dial=$('dial');
 function placeUI(){const W=G.W,H=G.H,wallPx=G.foldPx;
   const zh=Math.min(300,Math.max(120,wallPx*.62));zoom.style.height=zh+'px';zoom.style.top=((wallPx-zh)/2)+'px';zoom.style.right='calc(14px + env(safe-area-inset-right))';
   const k=(S.scale-.4)/1.6;zoom.querySelector('i').style.top=(zh-24-(zh-48)*k)+'px';zoom.setAttribute('aria-valuenow',Math.round(S.scale*100));
+  {const z=$('autoZoom').style;z.top=((wallPx-zh)/2+zh+10)+'px';z.right='calc(14px + env(safe-area-inset-right))'}
   const fH=G.flat?H*.42:H-G.foldPx,y0=G.flat?H-fH:G.foldPx;dial.style.top=y0+'px';dial.style.height=fH+'px';dial.setAttribute('viewBox',`0 0 ${W} ${fH}`);
   const R=Math.min(W*.42,fH*.62),cx=W/2,cy=Math.min(fH*.3,fH-R-12);G.dial={cx,cy:cy+y0,ly:cy,R};
   const arc=`M ${cx-R} ${cy} A ${R} ${R} 0 0 0 ${cx+R} ${cy}`;let ticks='';
   for(let i=0;i<72;i++){const a=Math.PI*2*i/72,big=i%6===0,d=big?11:6;
     ticks+=`<line x1="${(cx+Math.cos(a)*(R-d)).toFixed(1)}" y1="${(cy+Math.sin(a)*(R-d)).toFixed(1)}" x2="${(cx+Math.cos(a)*(R+d)).toFixed(1)}" y2="${(cy+Math.sin(a)*(R+d)).toFixed(1)}" stroke="#5a6488" stroke-width="${big?2.2:1}"/>`}
   dial.innerHTML=`<defs><clipPath id="lowHalf"><rect x="0" y="${cy+1}" width="${W}" height="${fH}"/></clipPath></defs><path d="${arc}" fill="none" stroke="rgba(235,240,255,.8)" stroke-width="34" stroke-linecap="round"/><g clip-path="url(#lowHalf)"><g id="ticks">${ticks}</g></g><path class="hit" d="${arc}" fill="none" stroke="transparent" stroke-width="64"/>`;
+  {const b=$('autoTurn').style;b.left=Math.min(W-58,cx+R+2)+'px';b.top=Math.max(y0+6,y0+cy-76)+'px'}
   spinTicks();
   dial.querySelector('.hit').addEventListener('pointerdown',dialDown)}
 let dialDrag=null;
 function spinTicks(){const g=document.getElementById('ticks');if(g&&G.dial)g.setAttribute('transform',`rotate(${(-THREE.MathUtils.radToDeg(S.rot)).toFixed(2)} ${G.dial.cx} ${G.dial.ly})`)}
-function dialDown(e){e.stopPropagation();dialDrag={a:Math.atan2(e.clientY-G.dial.cy,e.clientX-G.dial.cx),rot:S.rot};S.spin=0;save();syncSettings()}
+function dialDown(e){e.stopPropagation();dialDrag={a:Math.atan2(e.clientY-G.dial.cy,e.clientX-G.dial.cx),rot:S.rot};setAuto('off',true)}
 function setScale(v){S.scale=THREE.MathUtils.clamp(v,.4,2);save();layout()}
 function zoomAt(y){const r=zoom.getBoundingClientRect();setScale(.4+(1-Math.min(1,Math.max(0,(y-r.top-24)/(r.height-48))))*1.6)}
 zoom.addEventListener('pointerdown',e=>{e.stopPropagation();zoom.setPointerCapture(e.pointerId);zoomAt(e.clientY);zoom.onpointermove=ev=>zoomAt(ev.clientY)});
@@ -465,10 +472,12 @@ for(const ev of['pointerup','pointercancel'])zoom.addEventListener(ev,()=>zoom.o
 zoom.addEventListener('keydown',e=>{const d={ArrowUp:.1,ArrowRight:.1,ArrowDown:-.1,ArrowLeft:-.1}[e.key];if(d){e.preventDefault();setScale(S.scale+d)}});
 let drag=null;const touches=new Map();let pinch0=null;
 const spread=()=>{const p=[...touches.values()];return Math.hypot(p[0][0]-p[1][0],p[0][1]-p[1][1])};
-$('gl').addEventListener('pointerdown',e=>{touches.set(e.pointerId,[e.clientX,e.clientY]);if(touches.size===2){drag=null;pinch0={d:spread(),s:S.scale}}else drag={x:e.clientX,y:e.clientY,yaw:orbit.yaw,pitch:orbit.pitch}});
+$('gl').addEventListener('pointerdown',e=>{touches.set(e.pointerId,[e.clientX,e.clientY]);if(touches.size===2){drag=null;pinch0={d:spread(),s:S.scale}}else drag={x:e.clientX,y:e.clientY,yaw:orbit.yaw,pitch:orbit.pitch,rot:S.rot,p:S.auto==='drone'?pitch:S.pitch}});
 $('gl').addEventListener('wheel',e=>{e.preventDefault();setScale(S.scale*(e.deltaY>0?.95:1.05))},{passive:false});
 addEventListener('pointermove',e=>{if(dialDrag){const a=Math.atan2(e.clientY-G.dial.cy,e.clientX-G.dial.cx);S.rot=dialDrag.rot-(a-dialDrag.a);spinTicks();save();return}
   if(touches.has(e.pointerId)){touches.set(e.pointerId,[e.clientX,e.clientY]);if(pinch0&&touches.size===2)return setScale(pinch0.s*spread()/Math.max(pinch0.d,1))}
+  if(drag&&T.on){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)<8&&S.auto!=='off')return; // with the camera on, a drag turns and tips the model itself
+    if(S.auto!=='off')setAuto('off',true);S.rot=drag.rot+dx/G.W*4;S.pitch=THREE.MathUtils.clamp(drag.p+dy/G.H*3,-.7,1.2);spinTicks();save();return}
   if(drag&&!T.on){orbit.yaw=THREE.MathUtils.clamp(drag.yaw-(e.clientX-drag.x)/G.W*2,-1.1,1.1);orbit.pitch=THREE.MathUtils.clamp(drag.pitch+(e.clientY-drag.y)/G.H*1.6,.08,1.25)}});
 for(const ev of['pointerup','pointercancel'])addEventListener(ev,e=>{dialDrag=null;drag=null;touches.delete(e.pointerId);if(touches.size<2)pinch0=null});
 addEventListener('keydown',e=>{if(e.key==='Escape')return closeAll();if(document.querySelector('.layer.open')||e.target===zoom)return;
@@ -486,6 +495,13 @@ function updateAngleUI(){const live=S.autoFold&&M.on&&M.ang!=null&&M.ang<=FLAT;$
   <circle cx="${(hx+L*.82*Math.cos(th)).toFixed(1)}" cy="${(hy-L*.82*Math.sin(th)).toFixed(1)}" r="4" fill="#3cff6e"/>`}
 function setFold(v){S.autoFold=0;S.fold=THREE.MathUtils.clamp(Math.round(v),90,180);save();layout();syncSettings()}
 $('fMinus').onclick=()=>setFold(S.fold-5);$('fPlus').onclick=()=>setFold(S.fold+5);
+const AUTO_NAME={drone:'Drone flyby: circling high and low',spin:'Flat spin',off:'Auto turn off. Drag the dial to turn it yourself'};
+function setAuto(v,quiet){if(v==='off'&&S.auto==='drone')S.pitch=0;S.auto=v;save();syncSettings();if(!quiet)toast(AUTO_NAME[v]+'.')}
+$('autoTurn').onclick=()=>setAuto({drone:'spin',spin:'off',off:'drone'}[S.auto]||'drone');
+$('autoZoom').onclick=()=>{S.autoZoom=S.autoZoom?0:1;save();syncSettings();toast(S.autoZoom?'Auto zoom on: gently moving in and out.':'Auto zoom off.')};
+$('led').onclick=()=>{if(T.on){stopTracking();S.track='touch';syncSettings();toast('Camera off. Drag to look around, or tap the eye to track again.',5000)}else startTracking()};
+// never leave the camera running behind the user's back
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(T.on){T.resume=true;stopTracking()}}else if(T.resume){T.resume=false;startTracking()}});
 function closeAll(){for(const l of document.querySelectorAll('.layer'))l.classList.remove('open')}
 function openLayer(id){closeAll();const l=$(id);l.classList.add('open');setTimeout(()=>l.querySelector('button')?.focus({preventScroll:true}),30)}
 async function enter(mode,track){S.mode=mode;save();closeAll();layout();orbit={yaw:0,pitch:mode==='flat'?.5:.55,r:mode==='flat'?380:430};
@@ -513,19 +529,19 @@ const outOf=id=>$('o'+id.slice(1));
 const rng=(id,key,fmt,after)=>{const el=$(id);el.oninput=()=>{S[key]=+el.value;outOf(id).textContent=fmt(S[key]);save();(after||layout)()}};
 rng('sFold','fold',v=>v+'°',()=>{S.autoFold=0;layout();syncSettings()});rng('sFoldPos','foldFrac',v=>Math.round(v*100)+'%',()=>{S.foldAuto=0;layout();const fl=$('foldLine');fl.style.top=G.foldPx+'px';fl.style.display='block';clearTimeout(fl.t);fl.t=setTimeout(()=>fl.style.display='none',2500)});rng('sDiag','diag',v=>v.toFixed(1)+'"');rng('sFov','fov',v=>v+'°',()=>{});
 const seg=(id,set)=>{for(const b of $(id).children)b.onclick=()=>{set(b.dataset.v);save();syncSettings();layout()}};
-seg('segTheme',v=>{S.theme=v;applyTheme()});seg('segSpin',v=>S.spin=+v);
+seg('segTheme',v=>{S.theme=v;applyTheme()});seg('segSpin',v=>setAuto(v,true));
 seg('segTrack',v=>{if(v==='cam')startTracking();else{stopTracking();S.track='touch'}});
 seg('segCam',v=>S.camAt=v);seg('segFlip',v=>{if(v==='x')S.flipX=!S.flipX;else S.flipY=!S.flipY});
 seg('segPrev',v=>S.preview=+v);seg('segEye',v=>S.eyeSel=v);seg('segAuto',v=>{S.autoFold=+v;if(S.autoFold)startMotion()});
 function syncSettings(){const set=(id,v,o)=>{$(id).value=v;outOf(id).textContent=o};
   set('sFold',S.fold,S.fold+'°');{const ff=S.foldAuto?autoFoldFrac():S.foldFrac;set('sFoldPos',ff,(S.foldAuto?'auto ':'')+Math.round(ff*100)+'%')}set('sDiag',S.diag,(+S.diag).toFixed(1)+'"');set('sFov',S.fov,S.fov+'°');
   const on=(id,f)=>{for(const b of $(id).children)b.classList.toggle('on',f(b.dataset.v))};
-  on('segTheme',v=>v===S.theme);on('segSpin',v=>+v===+S.spin);on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);on('segEye',v=>v===S.eyeSel);on('segAuto',v=>+v===+S.autoFold);
+  on('segTheme',v=>v===S.theme);on('segSpin',v=>v===S.auto);{const a=$('autoTurn');a.classList.toggle('act',S.auto==='drone');a.classList.toggle('act2',S.auto==='spin');$('autoZoom').classList.toggle('act',!!S.autoZoom)}on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);on('segEye',v=>v===S.eyeSel);on('segAuto',v=>+v===+S.autoFold);
   $('camBox').classList.toggle('show',!!S.preview&&T.on);updateAngleUI()}
 $('calCenter').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.offX-=T.raw.x;save();toast('Centred. Left and right should now line up.')};
 $('calDist').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.depthK*=400/T.raw.z;save();toast('Distance calibrated to 40 cm.')};
 $('reset').onclick=()=>{S={...DEF,mode:S.mode,track:T.on?'cam':'touch',hintedHome:S.hintedHome};save();applyTheme();syncSettings();layout();toast('Settings reset.')};
-function diagText(){return JSON.stringify({app:'duholo-web 0.4',foldFracUsed:+(G.foldPx/G.H).toFixed(3),standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
+function diagText(){return JSON.stringify({app:'duholo-web 0.5',foldFracUsed:+(G.foldPx/G.H).toFixed(3),standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
   orient:screen.orientation?.type,pxPerMm:+G.pxmm.toFixed(3),stageMm:{w:+G.wm.toFixed(1),wall:+G.wallH.toFixed(1),floor:+G.floorD.toFixed(1)},settings:S,
   motion:{on:M.on,angle:M.ang&&+M.ang.toFixed(1),events:M.n,err:M.err},
   tracking:{on:T.on,ok:T.ok,fps:T.fps,ipdPx:+T.ipd.toFixed(1),video:[T.video.videoWidth,T.video.videoHeight],eyeLocalMm:T.raw&&T.raw.toArray().map(n=>+n.toFixed(1)),err:T.err},
@@ -542,7 +558,12 @@ function frame(now){requestAnimationFrame(frame);const dt=Math.min(clock.getDelt
   if(T.on)trackStep(now);
   if(!(T.on&&(T.ok||now-T.lostAt<1500)))orbitEye(); // hold the last eye for a moment when the face drops out, then ease to a default view
   eye.lerp(eyeT,1-Math.pow(T.on&&T.ok?1e-7:.0005,dt));
-  if(S.spin)S.rot+=dt*.35;spinner.rotation.y=S.rot;if(S.spin)spinTicks();
+  const et=clock.elapsedTime,auto=RM?'off':S.auto;if(auto!=='off'){S.rot+=dt*.35;spinTicks()}
+  // drone flyby: keep circling while the view climbs over the top and dips low, on a loop that never quite repeats
+  const pT=auto==='drone'?.2+.5*Math.sin(et*.31)+.12*Math.sin(et*.83):S.pitch;pitch+=(pT-pitch)*Math.min(1,dt*3);
+  spinner.rotation.y=S.rot;tilt.rotation.x=pitch;tilt.position.y=.5+Math.abs(Math.sin(pitch))*.3;
+  pivot.scale.setScalar(G.size*S.scale*(S.autoZoom&&!RM?1+.12*Math.sin(et*.45):1));
+  if(T.on&&T.lm&&!T.ok&&now-T.lostAt>45000){stopTracking();S.track='touch';syncSettings();toast('No face seen for a while, so the camera is off. Tap the eye button to turn it back on.',7000)}
   if(current)current.traverse(o=>{if(o.userData.orbit!==undefined){const a=o.userData.orbit+t*.8;o.position.set(Math.cos(a)*.38,.5+.12*Math.sin(a*2),Math.sin(a)*.38);o.rotation.y=t}});
   if(current)pivot.position.y=G.pivot.y+(S.model==='knot'||S.model==='crystal'?Math.sin(t*1.3)*G.size*.02:0);
   for(const m of MATS)m.uniforms.uT.value=t;
