@@ -102,17 +102,19 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
   <p>Turn the phone so the fold runs left to right, then open it like a laptop on a table. Between 100° and 135° looks best.</p>
   <div class="lbl">FOLD ANGLE</div>
   <div class="pill"><button id="fMinus" aria-label="Less">−</button><span id="fVal">115°</span><button id="fPlus" aria-label="More">+</button></div>
-  <div class="fine" id="motionNote">Set this to match your phone. On iPhone, a web page can't read the hinge directly.</div>
+  <div class="fine" id="motionNote"></div>
   <svg id="foldArt" viewBox="0 0 260 170"></svg>
   <button class="btn" id="goTrack">Start with eye tracking</button>
   <button class="btn ghost" id="goTouch">Start without the camera</button>
   <button class="link" id="goFlat">Just browsing on a flat screen</button>
   <div class="fine">Eye tracking runs on this phone. No camera frames leave it.</div>
+  <div class="fine">Most convincing in a dim room at full brightness, with one eye closed or seen through another camera.</div>
 </div>
 
 <div class="layer" id="settings" role="dialog" aria-modal="true" aria-label="Settings"><div class="scrim" data-close></div><div class="sheet">
   <h2>Settings <button class="x" data-close aria-label="Close">×</button></h2>
   <h3>STAGE</h3>
+  <div class="row"><label>Fold angle from</label><div class="seg" id="segAuto"><button data-v="1">Tilt sensor</button><button data-v="0">Manual</button></div></div>
   <div class="row"><label for="sFold">Fold angle</label><input type="range" id="sFold" min="90" max="180" step="1"><output id="oFold"></output></div>
   <div class="row"><label for="sFoldPos">Fold position on screen</label><input type="range" id="sFoldPos" min="0.3" max="0.7" step="0.005"><output id="oFoldPos"></output></div>
   <div class="row"><label for="sDiag">Screen size (inches, diagonal)</label><input type="range" id="sDiag" min="5" max="13" step="0.1"><output id="oDiag"></output></div>
@@ -120,6 +122,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
   <div class="row"><label>Turntable</label><div class="seg" id="segSpin"><button data-v="0">Still</button><button data-v="1">Slow spin</button></div></div>
   <h3>EYE TRACKING</h3>
   <div class="row"><label>Tracking</label><div class="seg" id="segTrack"><button data-v="cam">Camera</button><button data-v="touch">Finger drag</button></div></div>
+  <div class="row"><label>Draw the view for</label><div class="seg" id="segEye"><button data-v="both">Both eyes</button><button data-v="left">Left eye</button><button data-v="right">Right eye</button></div></div>
   <div class="row"><label>Camera is near the</label><div class="seg" id="segCam"><button data-v="tl">Top left</button><button data-v="tc">Top middle</button><button data-v="tr">Top right</button><button data-v="ml">Left edge</button><button data-v="mr">Right edge</button></div></div>
   <div class="row"><label for="sFov">Camera field of view</label><input type="range" id="sFov" min="40" max="120" step="1"><output id="oFov"></output></div>
   <div class="row"><label>Mirror</label><div class="seg" id="segFlip"><button data-v="x">Flip left/right</button><button data-v="y">Flip up/down</button></div></div>
@@ -148,14 +151,14 @@ window.addEventListener('error',e=>log('ERR',e.message));
 if(!window.THREE){document.body.innerHTML='<p style="padding:24px">The 3D library did not load. Check your connection and reload.</p>';throw new Error('no three')}
 
 /* ---------- settings ---------- */
-const DEF={fold:115,foldFrac:0.5,diag:7.6,theme:'blue',spin:0,track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage'};
+const DEF={fold:115,foldFrac:0.5,diag:7.6,theme:'blue',spin:0,track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage',autoFold:1,eyeSel:'both'};
 let S={...DEF};try{Object.assign(S,JSON.parse(localStorage.getItem('duholo.v1')||'{}'))}catch(e){}
 let saveT;function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('duholo.v1',JSON.stringify(S))}catch(e){}},300)}
 
 /* ---------- renderer & scene ---------- */
 const V3=THREE.Vector3;
 const renderer=new THREE.WebGLRenderer({canvas:$('gl'),antialias:true,alpha:false});
-renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setClearColor(0x000000,1);
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setClearColor(0x000000,1);renderer.autoClear=false;renderer.localClippingEnabled=true;
 const scene=new THREE.Scene();
 const cam=new THREE.PerspectiveCamera();
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -172,7 +175,7 @@ const dotMat=()=>new THREE.ShaderMaterial({extensions:{derivatives:true},
   float dotA=1.-smoothstep(.95-aa,.95+aa,d);float g=distance(p,uGlow);
   float glow=exp(-g*g/(2.*uGlowR*uGlowR));
   vec3 col=uCol*dotA*(.45+1.1*glow);
-  float sh=exp(-g*g/(2.*pow(uGlowR*.55,2.)))*uShadow;col*=1.-.8*sh;
+  col+=uCol*.24*glow*uShadow;
   float ring=exp(-pow((g-uGlowR*1.05)/1.2,2.))*uRingOn*(.55+.45*sin(uT*2.));col+=uRing*ring*.8;
   vec2 e=min(p,uSize-p);float edge=smoothstep(0.,6.,min(e.x,e.y));
   gl_FragColor=vec4(col*edge,1.);}`});
@@ -194,7 +197,17 @@ const wallMesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),dotMat());
 const floorMesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),dotMat());
 wallMesh.matrixAutoUpdate=floorMesh.matrixAutoUpdate=false;
 scene.add(wallMesh,floorMesh);
-const pivot=new THREE.Group();scene.add(pivot);
+const shRoot=new THREE.Group();shRoot.matrixAutoUpdate=false;scene.add(shRoot);
+const pivot=new THREE.Group();shRoot.add(pivot);
+/* cast shadow: the model is flattened onto the floor and the wall along the light direction and drawn in black */
+const LIGHT=new V3(.35,.85,.45).normalize();
+const SH=[0,1].map(()=>({m:new THREE.Matrix4(),mat:new THREE.MeshBasicMaterial({color:0x000000,depthTest:false,depthWrite:false,side:THREE.DoubleSide,clippingPlanes:[new THREE.Plane()]})}));
+function shadowOnto(sh,n,pt,keepN,keepPt){const d=-n.dot(pt),k=n.dot(LIGHT),l=LIGHT;
+  sh.m.set(k-l.x*n.x,-l.x*n.y,-l.x*n.z,-l.x*d, -l.y*n.x,k-l.y*n.y,-l.y*n.z,-l.y*d, -l.z*n.x,-l.z*n.y,k-l.z*n.z,-l.z*d, 0,0,0,k).multiplyScalar(1/k);
+  sh.mat.clippingPlanes[0].setFromNormalAndCoplanarPoint(keepN,keepPt)}
+/* floating specks give the eye something at many depths to compare */
+const moteGeo=new THREE.BufferGeometry();{const a=new Float32Array(70*3);for(let i=0;i<a.length;i++)a[i]=Math.random();moteGeo.setAttribute('position',new THREE.BufferAttribute(a,3))}
+const motes=new THREE.Points(moteGeo,new THREE.PointsMaterial({size:2.2,sizeAttenuation:false,transparent:true,opacity:.5,depthWrite:false}));motes.frustumCulled=false;scene.add(motes);
 const spinner=new THREE.Group();pivot.add(spinner);
 const matA=holoMat(false),matD=holoMat(true);
 
@@ -271,6 +284,7 @@ $('file').addEventListener('change',e=>{const f=e.target.files[0];if(f)loadFile(
 document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f)loadFile(f)});
 
 /* ---------- geometry of the folded screen (millimetres, origin at fold centre) ---------- */
+const UP=new V3(0,1,0);
 const G={W:1,H:1,foldPx:0,pxmm:1,wm:100,wallH:60,floorD:60,wdir:new V3(),wn:new V3(),scr:[],pivot:new V3(),size:60,flat:false};
 function basisPlace(mesh,pa,vr,vu,w,h){const vn=new V3().crossVectors(vr,vu).normalize();const m=new THREE.Matrix4().makeBasis(vr.clone().multiplyScalar(w),vu.clone().multiplyScalar(h),vn);
   const c=pa.clone().addScaledVector(vr,w/2).addScaledVector(vu,h/2);m.setPosition(c);mesh.matrix.copy(m);mesh.matrixWorldNeedsUpdate=true;mesh.material.uniforms.uSize.value.set(w,h)}
@@ -280,14 +294,17 @@ function layout(){const W=innerWidth,H=innerHeight;G.W=W;G.H=H;renderer.setSize(
   if(G.flat){G.foldPx=H;G.wallH=H/G.pxmm;G.floorD=0;G.wdir.set(0,1,0);G.wn.set(0,0,1);
     const pa=new V3(-G.wm/2,0,0);G.scr=[{pa,pb:new V3(G.wm/2,0,0),pc:new V3(-G.wm/2,G.wallH,0),vp:[0,0,W,H]}];
     const D=Math.min(G.wm,G.wallH)*.9,y0=G.wallH*.2;basisPlace(wallMesh,new V3(-G.wm/2,y0,-D),new V3(1,0,0),new V3(0,1,0),G.wm,G.wallH-y0);
-    basisPlace(floorMesh,new V3(-G.wm/2,y0,0),new V3(1,0,0),new V3(0,0,-1),G.wm,D);G.pivot.set(0,y0,-D*.5);G.size=Math.min(G.wallH*.42,D*.8)}
+    basisPlace(floorMesh,new V3(-G.wm/2,y0,0),new V3(1,0,0),new V3(0,0,-1),G.wm,D);G.pivot.set(0,y0,-D*.5);G.size=Math.min(G.wallH*.42,D*.8);
+    G.floorPt=new V3(0,y0,0);G.wallPt=new V3(0,0,-D);motes.position.set(-G.wm*.45,y0+3,-D*.95);motes.scale.set(G.wm*.9,G.size*1.5,D*.9)}
   else{G.foldPx=Math.round(H*S.foldFrac);G.wallH=G.foldPx/G.pxmm;G.floorD=(H-G.foldPx)/G.pxmm;
     G.wdir.set(0,Math.sin(th),Math.cos(th));G.wn.set(0,-Math.cos(th),Math.sin(th));
     const wpa=new V3(-G.wm/2,0,0),wpb=new V3(G.wm/2,0,0),wpc=wpa.clone().addScaledVector(G.wdir,G.wallH);
     const fpa=new V3(-G.wm/2,0,G.floorD),fpb=new V3(G.wm/2,0,G.floorD),fpc=new V3(-G.wm/2,0,0);
     G.scr=[{pa:wpa,pb:wpb,pc:wpc,vp:[0,H-G.foldPx,W,G.foldPx]},{pa:fpa,pb:fpb,pc:fpc,vp:[0,0,W,H-G.foldPx]}];
     basisPlace(wallMesh,wpa,new V3(1,0,0),G.wdir,G.wm,G.wallH);basisPlace(floorMesh,fpa,new V3(1,0,0),new V3(0,0,-1),G.wm,G.floorD);
-    G.pivot.set(0,0,G.floorD*.4);G.size=Math.min(G.wallH*.75,G.floorD*.95,G.wm*.5)}
+    G.pivot.set(0,0,G.floorD*.4);G.size=Math.min(G.wallH*.75,G.floorD*.95,G.wm*.5);
+    G.floorPt=new V3();G.wallPt=new V3();motes.position.set(-G.wm*.45,3,G.floorD*.08);motes.scale.set(G.wm*.9,G.size*1.4,G.floorD*.8)}
+  shadowOnto(SH[0],UP,G.floorPt,G.wn,G.wallPt);shadowOnto(SH[1],G.wn,G.wallPt,UP,G.floorPt);
   pivot.position.copy(G.pivot);pivot.scale.setScalar(G.size*S.scale);
   placeUI();updateAngleUI()}
 
@@ -307,6 +324,7 @@ function orbitEye(){const c=G.pivot.clone();c.y+=G.size*.4;const cp=Math.cos(orb
 class OneEuro{constructor(mc=1.2,b=.02){this.mc=mc;this.b=b;this.x=null;this.dx=0;this.t=0}
   f(x,t){if(this.x===null){this.x=x;this.t=t;return x}const dt=Math.max((t-this.t)/1000,1e-3);this.t=t;const a=c=>1/(1+1/(2*Math.PI*c*dt));
     const dx=(x-this.x)/dt;this.dx+=a(1)*(dx-this.dx);const c=this.mc+this.b*Math.abs(this.dx);this.x+=a(c)*(x-this.x);return this.x}}
+const LEAD=.04;
 const filt=[new OneEuro(),new OneEuro(),new OneEuro(.8,.01)];
 const T={gen:0,on:false,ok:false,lm:null,video:$('cam'),last:0,fps:0,frames:0,fpsT:0,ipd:0,raw:null,lost:0,err:''};
 function camLocal(){const w=G.wm,h=G.wallH,e=6;return({tl:[-w/2+e,h-e],tc:[0,h-e],tr:[w/2-e,h-e],ml:[-w/2+e,h*.5],mr:[w/2-e,h*.5]})[S.camAt]||[0,h-e]}
@@ -333,14 +351,31 @@ function trackStep(now){const v=T.video;if(!T.lm||v.readyState<2||v.currentTime=
   if(S.preview){dbg.drawImage(v,0,0,160,120)}
   if(!L){T.ok=false;T.lost++;setLed('wait');return}
   const p=i=>L[i]?[L[i].x*vw,L[i].y*vh]:null;const a=p(468)||mid(p(33),p(133)),b=p(473)||mid(p(362),p(263));
-  const u=(a[0]+b[0])/2,vv=(a[1]+b[1])/2,ipd=Math.hypot(a[0]-b[0],a[1]-b[1]);T.ipd=ipd;
+  let u=(a[0]+b[0])/2,vv=(a[1]+b[1])/2;const ipd=Math.hypot(a[0]-b[0],a[1]-b[1]);T.ipd=ipd;
+  if(S.eyeSel!=='both'){const sg=S.flipX?1:-1,hi=sg*a[0]>sg*b[0]?a:b,e=S.eyeSel==='right'?hi:(hi===a?b:a);u=e[0];vv=e[1]} // viewer's right eye sits further right on screen
   const f=(vw/2)/Math.tan(THREE.MathUtils.degToRad(S.fov)/2);const Z=f*63/Math.max(ipd,1)*S.depthK;
   let X=-(u-vw/2)/f*Z,Y=-(vv-vh/2)/f*Z;if(S.flipX)X=-X;if(S.flipY)Y=-Y;
   const [cx,cy]=camLocal();const loc=new V3(cx+X+S.offX,cy+Y+S.offY,Z);T.raw=loc.clone();
   const w=new V3(loc.x,0,0).addScaledVector(G.wdir,loc.y).addScaledVector(G.wn,loc.z);
-  eyeT.set(filt[0].f(w.x,now),filt[1].f(w.y,now),filt[2].f(w.z,now));T.ok=true;T.lost=0;setLed('on');
+  eyeT.set(filt[0].f(w.x,now),filt[1].f(w.y,now),filt[2].f(w.z,now));
+  eyeT.x+=filt[0].dx*LEAD;eyeT.y+=filt[1].dx*LEAD;T.ok=true; // lead the head a little to hide camera lagT.lost=0;setLed('on');
   if(S.preview){dbg.fillStyle='#3cff6e';for(const q of[a,b])dbg.fillRect(q[0]/vw*160-2,q[1]/vh*120-2,4,4)}}
 function mid(a,b){return[(a[0]+b[0])/2,(a[1]+b[1])/2]}
+
+/* ---------- fold angle from the tilt sensor ----------
+   The sensor sits in one half of the phone. If that half is the upright one, its lean against gravity is the
+   fold angle (the other half lies flat on the table). |z| makes this independent of iOS/Android sign rules. */
+const FLAT=172,M={on:false,ang:null,n:0,t0:0,last:0,warned:false,err:''};
+async function startMotion(){if(M.on)return;try{if(typeof DeviceMotionEvent==='undefined')throw new Error('no motion sensor');
+    if(DeviceMotionEvent.requestPermission){const r=await DeviceMotionEvent.requestPermission();if(r!=='granted')throw new Error('motion permission '+r)}
+    M.on=true;M.t0=performance.now();addEventListener('devicemotion',onMotion);log('motion on');updateAngleUI()}
+  catch(e){M.err=e.message||String(e);log('motion fail',M.err);S.autoFold=0;save();syncSettings();toast('The tilt sensor is not available here, so set the fold angle by hand.',5000)}}
+function onMotion(e){const g=e.accelerationIncludingGravity;if(!g||g.z==null)return;const n=Math.hypot(g.x,g.y,g.z);if(n<5||n>15)return;
+  const a=180-THREE.MathUtils.radToDeg(Math.acos(Math.min(1,Math.abs(g.z)/n)));M.ang=M.ang==null?a:M.ang+(a-M.ang)*.12;M.n++;
+  if(!S.autoFold||G.flat)return;const now=performance.now();
+  if(M.ang>FLAT){if(!M.warned&&now-M.t0>5000&&!$('setup').classList.contains('open')){M.warned=true;updateAngleUI();
+    toast('The tilt sensor reads flat, so it may be in the half lying on the table. Turn the phone around so the other half stands up, or set the angle by hand.',9000)}return}
+  const v=Math.round(Math.max(90,M.ang));if(v!==S.fold&&now-M.last>150){M.last=now;S.fold=v;layout();if($('settings').classList.contains('open'))syncSettings()}}
 
 /* ---------- UI: zoom slider, turntable dial ---------- */
 const zoom=$('zoom'),dial=$('dial');
@@ -375,7 +410,8 @@ addEventListener('keydown',e=>{if(e.key==='Escape')return closeAll();if(document
   const r={ArrowLeft:-.15,ArrowRight:.15}[e.key],z={ArrowUp:.1,ArrowDown:-.1}[e.key];if(r){S.rot+=r;spinTicks();save()}if(z)setScale(S.scale+z)});
 
 /* ---------- setup screen ---------- */
-function updateAngleUI(){$('angle').textContent=Math.round(S.fold)+'°';$('fVal').textContent=Math.round(S.fold)+'°';
+function updateAngleUI(){const live=S.autoFold&&M.on&&M.ang!=null&&M.ang<=FLAT;$('angle').textContent=Math.round(S.fold)+'°'+(live?' auto':'');$('fVal').textContent=Math.round(S.fold)+'°';
+  $('motionNote').textContent=live?'Following the tilt sensor. Lean the upright half and this changes.':S.autoFold?(M.on?'Stand one half up and the tilt sensor sets this. You can also set it by hand.':'Tap a Start button and Duholo will try to read this from the tilt sensor.'):'Manual. Set this to match your phone.';
   const th=THREE.MathUtils.degToRad(S.fold),hx=110,hy=135,L=100,ax=hx+L*Math.cos(th),ay=hy-L*Math.sin(th);
   const sh=`M${hx+115} ${hy} L${hx} ${hy} L${ax.toFixed(1)} ${ay.toFixed(1)}`;
   $('foldArt').innerHTML=`<line x1="10" y1="${hy+8}" x2="250" y2="${hy+8}" stroke="#2c3350" stroke-width="2"/>
@@ -383,11 +419,12 @@ function updateAngleUI(){$('angle').textContent=Math.round(S.fold)+'°';$('fVal'
   <path d="${sh}" fill="none" stroke="#3d6bff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M${hx+34} ${hy} A34 34 0 0 0 ${(hx+34*Math.cos(th)).toFixed(1)} ${(hy-34*Math.sin(th)).toFixed(1)}" fill="none" stroke="#9aa6c8" stroke-dasharray="3 4"/>
   <circle cx="${(hx+L*.82*Math.cos(th)).toFixed(1)}" cy="${(hy-L*.82*Math.sin(th)).toFixed(1)}" r="4" fill="#3cff6e"/>`}
-function setFold(v){S.fold=THREE.MathUtils.clamp(Math.round(v),90,180);save();layout();syncSettings()}
+function setFold(v){S.autoFold=0;S.fold=THREE.MathUtils.clamp(Math.round(v),90,180);save();layout();syncSettings()}
 $('fMinus').onclick=()=>setFold(S.fold-5);$('fPlus').onclick=()=>setFold(S.fold+5);
 function closeAll(){for(const l of document.querySelectorAll('.layer'))l.classList.remove('open')}
 function openLayer(id){closeAll();const l=$(id);l.classList.add('open');setTimeout(()=>l.querySelector('button')?.focus({preventScroll:true}),30)}
 function enter(mode,track){S.mode=mode;save();closeAll();layout();orbit={yaw:0,pitch:mode==='flat'?.5:.55,r:mode==='flat'?380:430};
+  if(S.autoFold&&mode==='stage')startMotion();
   if(track)startTracking();else{stopTracking();S.track='touch';syncSettings();toast('Drag anywhere on the stage to move your viewpoint.')}
   if(mode!=='stage')return;
   if(innerWidth>innerHeight*1.05)toast('Tip: turn the phone so the fold runs left to right.',5000);
@@ -406,22 +443,23 @@ function renderCards(){const items=[...BUILTIN];if(fileModel)items.push({id:'fil
 /* ---------- settings sheet ---------- */
 const outOf=id=>$('o'+id.slice(1));
 const rng=(id,key,fmt,after)=>{const el=$(id);el.oninput=()=>{S[key]=+el.value;outOf(id).textContent=fmt(S[key]);save();(after||layout)()}};
-rng('sFold','fold',v=>v+'°');rng('sFoldPos','foldFrac',v=>Math.round(v*100)+'%',()=>{layout();const fl=$('foldLine');fl.style.top=G.foldPx+'px';fl.style.display='block';clearTimeout(fl.t);fl.t=setTimeout(()=>fl.style.display='none',2500)});rng('sDiag','diag',v=>v.toFixed(1)+'"');rng('sFov','fov',v=>v+'°',()=>{});
+rng('sFold','fold',v=>v+'°',()=>{S.autoFold=0;layout();syncSettings()});rng('sFoldPos','foldFrac',v=>Math.round(v*100)+'%',()=>{layout();const fl=$('foldLine');fl.style.top=G.foldPx+'px';fl.style.display='block';clearTimeout(fl.t);fl.t=setTimeout(()=>fl.style.display='none',2500)});rng('sDiag','diag',v=>v.toFixed(1)+'"');rng('sFov','fov',v=>v+'°',()=>{});
 const seg=(id,set)=>{for(const b of $(id).children)b.onclick=()=>{set(b.dataset.v);save();syncSettings();layout()}};
 seg('segTheme',v=>{S.theme=v;applyTheme()});seg('segSpin',v=>S.spin=+v);
 seg('segTrack',v=>{if(v==='cam')startTracking();else{stopTracking();S.track='touch'}});
 seg('segCam',v=>S.camAt=v);seg('segFlip',v=>{if(v==='x')S.flipX=!S.flipX;else S.flipY=!S.flipY});
-seg('segPrev',v=>S.preview=+v);
+seg('segPrev',v=>S.preview=+v);seg('segEye',v=>S.eyeSel=v);seg('segAuto',v=>{S.autoFold=+v;if(S.autoFold)startMotion()});
 function syncSettings(){const set=(id,v,o)=>{$(id).value=v;outOf(id).textContent=o};
   set('sFold',S.fold,S.fold+'°');set('sFoldPos',S.foldFrac,Math.round(S.foldFrac*100)+'%');set('sDiag',S.diag,(+S.diag).toFixed(1)+'"');set('sFov',S.fov,S.fov+'°');
   const on=(id,f)=>{for(const b of $(id).children)b.classList.toggle('on',f(b.dataset.v))};
-  on('segTheme',v=>v===S.theme);on('segSpin',v=>+v===+S.spin);on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);
+  on('segTheme',v=>v===S.theme);on('segSpin',v=>+v===+S.spin);on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);on('segEye',v=>v===S.eyeSel);on('segAuto',v=>+v===+S.autoFold);
   $('camBox').classList.toggle('show',!!S.preview&&T.on);updateAngleUI()}
 $('calCenter').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.offX-=T.raw.x;save();toast('Centred. Left and right should now line up.')};
 $('calDist').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.depthK*=400/T.raw.z;save();toast('Distance calibrated to 40 cm.')};
 $('reset').onclick=()=>{S={...DEF,mode:S.mode,track:T.on?'cam':'touch',hintedHome:S.hintedHome};save();applyTheme();syncSettings();layout();toast('Settings reset.')};
-function diagText(){return JSON.stringify({app:'duholo-web 0.2',standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
+function diagText(){return JSON.stringify({app:'duholo-web 0.3',standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
   orient:screen.orientation?.type,pxPerMm:+G.pxmm.toFixed(3),stageMm:{w:+G.wm.toFixed(1),wall:+G.wallH.toFixed(1),floor:+G.floorD.toFixed(1)},settings:S,
+  motion:{on:M.on,angle:M.ang&&+M.ang.toFixed(1),events:M.n,err:M.err},
   tracking:{on:T.on,ok:T.ok,fps:T.fps,ipdPx:+T.ipd.toFixed(1),video:[T.video.videoWidth,T.video.videoHeight],eyeLocalMm:T.raw&&T.raw.toArray().map(n=>+n.toFixed(1)),err:T.err},
   eyeWorldMm:eye.toArray().map(n=>+n.toFixed(1)),model:currentName,log:LOG.slice(-30)},null,1)}
 $('copyDiag').onclick=async()=>{const t=diagText();const ta=$('diag');ta.value=t;ta.style.display='block';
@@ -430,12 +468,12 @@ $('copyDiag').onclick=async()=>{const t=diagText();const ta=$('diag');ta.value=t
 /* ---------- theme & loop ---------- */
 function applyTheme(){const t=THEMES[S.theme]||THEMES.blue;for(const m of[wallMesh.material,floorMesh.material]){m.uniforms.uCol.value.copy(t.dot);m.uniforms.uRing.value.copy(t.ring)}
   for(const m of[matA,matD]){m.uniforms.uLo.value.copy(t.lo);m.uniforms.uHi.value.copy(t.hi);m.uniforms.uRim.value.copy(t.rim);m.uniforms.uGlass.value=t.glass}
-  glowMat.color.set(S.theme==='cyan'?'#c8fbff':'#dff3ff')}
+  motes.material.color.copy(t.rim);glowMat.color.set(S.theme==='cyan'?'#c8fbff':'#dff3ff')}
 let statusT=0;
 function frame(now){requestAnimationFrame(frame);const dt=Math.min(clock.getDelta(),.1),t=RM?0:clock.elapsedTime;
   if(T.on)trackStep(now);
   if(!(T.on&&(T.ok||T.lost<45)))orbitEye(); // hold the last eye briefly when the face drops out
-  eye.lerp(eyeT,1-Math.pow(.0005,dt));
+  eye.lerp(eyeT,1-Math.pow(T.on&&T.ok?1e-7:.0005,dt));
   if(S.spin)S.rot+=dt*.35;spinner.rotation.y=S.rot;if(S.spin)spinTicks();
   if(current)current.traverse(o=>{if(o.userData.orbit!==undefined){const a=o.userData.orbit+t*.8;o.position.set(Math.cos(a)*.38,.5+.12*Math.sin(a*2),Math.sin(a)*.38);o.rotation.y=t}});
   if(current)pivot.position.y=G.pivot.y+(S.model==='knot'||S.model==='crystal'?Math.sin(t*1.3)*G.size*.02:0);
@@ -444,9 +482,14 @@ function frame(now){requestAnimationFrame(frame);const dt=Math.min(clock.getDelt
   const R=G.size*S.scale*.32;const fu=floorMesh.material.uniforms,wu=wallMesh.material.uniforms;fu.uT.value=t;
   if(G.flat){fu.uGlow.value.set(G.wm/2+G.pivot.x,-G.pivot.z);wu.uGlow.value.set(G.wm/2,G.size*S.scale*.4)}
   else{fu.uGlow.value.set(G.wm/2+G.pivot.x,G.floorD-G.pivot.z);wu.uGlow.value.set(G.wm/2,G.size*S.scale*.35)}
-  fu.uGlowR.value=R;fu.uShadow.value=1;fu.uRingOn.value=1;wu.uGlowR.value=R*1.6;wu.uShadow.value=0;wu.uRingOn.value=0;
+  fu.uGlowR.value=R*1.5;fu.uShadow.value=1;fu.uRingOn.value=1;wu.uGlowR.value=R*1.6;wu.uShadow.value=.7;wu.uRingOn.value=0;
   renderer.setScissorTest(false);renderer.clear();renderer.setScissorTest(true);
-  for(const s of G.scr){const[x,y,w,h]=s.vp;if(h<2)continue;renderer.setViewport(x,y,w,h);renderer.setScissor(x,y,w,h);offAxis(s,eye);renderer.render(scene,cam)}
+  for(const s of G.scr){const[x,y,w,h]=s.vp;if(h<2)continue;renderer.setViewport(x,y,w,h);renderer.setScissor(x,y,w,h);offAxis(s,eye);
+    shRoot.visible=motes.visible=false;wallMesh.visible=floorMesh.visible=true;renderer.render(scene,cam);            // 1 stage
+    wallMesh.visible=floorMesh.visible=false;shRoot.visible=true;
+    for(const sh of SH){shRoot.matrix.copy(sh.m);shRoot.matrixWorldNeedsUpdate=true;scene.overrideMaterial=sh.mat;renderer.render(scene,cam)} // 2 shadows
+    scene.overrideMaterial=null;shRoot.matrix.identity();shRoot.matrixWorldNeedsUpdate=true;motes.visible=true;renderer.render(scene,cam)} // 3 model
+  wallMesh.visible=floorMesh.visible=true;
   if(now-statusT<250)return;statusT=now;
   $('status').textContent=(T.on?(T.ok?'eye '+Math.round(eye.z)+' mm · '+T.fps+' fps':'looking for you…'):'finger mode')+' · '+currentName}
 
