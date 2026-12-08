@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Duholo</title>
+<meta name="claude:search" content="A hologram-style 3D viewer for a folded phone. Open the phone like a laptop and a small robot stands in a dotted stage that spans both halves, with perspective that follows your eyes or your finger. Rotate it with a turntable dial, zoom with a slider, or load your own STL or 3MF file.">
+<style>
+/* VOICE: a quiet piece of lab equipment; the model is the only loud thing
+   IDEA: a tabletop holo-stage, its floor and back wall made of light dots
+   PICTURE: the live 3D stage itself fills the screen
+   COLOUR and TYPE: black glass, electric blue dots, frosted white controls; Inter
+   LAYOUT: controls hug the edges of each half; nothing crosses the fold */
+:root{--ink:#eef2ff;--dim:#9aa6c8;--blue:#3d6bff;--frost:rgba(235,240,255,.78);--glass:rgba(20,24,40,.72)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:15px/1.45 Inter,system-ui,-apple-system,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+.round{position:fixed;width:48px;height:48px;border-radius:50%;background:var(--frost);color:#1b2240;display:grid;place-items:center;box-shadow:0 2px 12px rgba(0,0,0,.35)}
+.round svg{width:24px;height:24px}
+.round:focus-visible,.btn:focus-visible{outline:3px solid #8fb0ff;outline-offset:2px}
+#gear{left:calc(14px + env(safe-area-inset-left));top:calc(14px + env(safe-area-inset-top))}
+#angle{position:fixed;left:calc(10px + env(safe-area-inset-left));top:calc(70px + env(safe-area-inset-top));min-width:56px;padding:3px 10px;border-radius:12px;background:var(--frost);color:#1b2240;font-size:13px;font-weight:600;text-align:center}
+#led{position:fixed;left:calc(33px + env(safe-area-inset-left));top:calc(100px + env(safe-area-inset-top));width:9px;height:9px;border-radius:50%;background:#444;box-shadow:0 0 6px #000}
+#led.on{background:#3cff6e;box-shadow:0 0 10px #3cff6e}
+#led.wait{background:#ffb020}
+#status{position:fixed;right:calc(14px + env(safe-area-inset-right));top:calc(16px + env(safe-area-inset-top));font-size:12px;color:var(--dim);text-align:right;pointer-events:none;text-shadow:0 1px 3px #000}
+#zoom{position:fixed;width:44px;border-radius:22px;background:var(--frost);touch-action:none}
+#zoom i{position:absolute;left:50%;width:22px;height:4px;margin-left:-11px;border-radius:2px;background:#1b2240}
+#zoom b{position:absolute;left:50%;transform:translateX(-50%);font-size:12px;color:#1b2240;opacity:.7}
+#dial{position:fixed;left:0;width:100%;pointer-events:none}
+#dial path.hit{pointer-events:stroke;cursor:grab}
+#home{left:calc(14px + env(safe-area-inset-left));bottom:calc(14px + env(safe-area-inset-bottom))}
+#libBtn{right:calc(14px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom))}
+#toast{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateX(-50%);max-width:88vw;padding:10px 16px;border-radius:14px;background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font-size:14px;opacity:0;transition:opacity .3s;pointer-events:none;text-align:center}
+#toast.show{opacity:1}
+#foldLine{position:fixed;left:0;right:0;height:0;border-top:2px dashed #3cff6e;display:none;pointer-events:none;z-index:20}
+.layer{position:fixed;inset:0;display:none;z-index:10}
+.layer.open{display:block}
+#setup{background:#0d0f16;overflow:auto;padding:calc(28px + env(safe-area-inset-top)) 22px calc(28px + env(safe-area-inset-bottom));text-align:center}
+#setup .eyebrow{font-size:13px;letter-spacing:.04em;color:var(--dim);font-weight:600}
+#setup h1{font-size:34px;line-height:1.05;margin:6px 0 10px;text-wrap:balance}
+#setup p{max-width:34em;margin:0 auto 10px;color:#c7cee6}
+.pill{display:inline-flex;align-items:center;gap:10px;margin:8px 0 2px;padding:6px 8px;border-radius:24px;background:#e9edff;color:#141a33;font-weight:700;font-size:26px}
+.pill button{width:40px;height:40px;border-radius:50%;background:#c9d3ff;font-size:22px;color:#141a33}
+.lbl{font-size:12px;color:var(--dim);font-weight:600;margin-top:12px}
+#foldArt{display:block;margin:10px auto;width:min(260px,70vw);height:auto}
+.btn{display:block;width:min(320px,100%);margin:10px auto 0;padding:13px 18px;border-radius:26px;background:#e9edff;color:#141a33;font-weight:700;font-size:16px;min-height:48px}
+.btn.ghost{background:transparent;color:#e9edff;border:1.5px solid #4a5478}
+.link{background:none;color:#c7cee6;text-decoration:underline;margin-top:14px;font-size:14px;min-height:44px}
+.fine{font-size:13px;color:var(--dim);margin-top:12px}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:86%;overflow:auto;background:#141826;border-radius:22px 22px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 40px rgba(0,0,0,.6)}
+.sheet h2{font-size:20px;margin:0 0 6px;display:flex;justify-content:space-between;align-items:center}
+.sheet h3{font-size:13px;color:var(--dim);margin:18px 0 6px;font-weight:600}
+.x{width:44px;height:44px;border-radius:50%;background:#252b40;font-size:20px}
+.row{display:flex;align-items:center;gap:10px;min-height:44px;flex-wrap:wrap}
+.row label{flex:1 1 9em}
+.row input[type=range]{flex:2 1 10em;accent-color:#6e8cff}
+.row output{width:4.5em;text-align:right;font-variant-numeric:tabular-nums;color:#c7cee6}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{padding:9px 12px;border-radius:12px;background:#252b40;min-height:40px;font-size:14px}
+.seg button.on{background:#e9edff;color:#141a33;font-weight:700}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.card{padding:14px;border-radius:16px;background:#1f2438;text-align:left;min-height:84px}
+.card b{display:block;font-size:16px}.card span{font-size:13px;color:var(--dim)}
+.card.on{outline:2px solid #6e8cff}
+#camBox{position:fixed;right:calc(70px + env(safe-area-inset-right));top:calc(14px + env(safe-area-inset-top));width:120px;border-radius:10px;overflow:hidden;display:none;border:1px solid #333;z-index:5}
+#camBox.show{display:block}
+#camBox canvas{display:block;width:100%}
+#diag{width:100%;height:120px;background:#0b0d14;color:#c7cee6;border:1px solid #333;border-radius:10px;font:12px/1.4 ui-monospace,Menlo,monospace;padding:8px;display:none}
+@media (prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<noscript><p style="padding:24px">Duholo needs JavaScript turned on.</p></noscript>
+<canvas id="gl" aria-label="3D stage. Drag to move your viewpoint, pinch to resize, arrow keys rotate and resize."></canvas>
+
+<button class="round" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+<div id="angle">115°</div>
+<div id="led" role="img" aria-label="Eye tracking off"></div>
+<div id="status"></div>
+<div id="camBox"><canvas id="camDbg" width="160" height="120"></canvas></div>
+<div id="zoom" aria-label="Model size" role="slider" tabindex="0" aria-valuemin="40" aria-valuemax="200" aria-valuenow="100"><b style="top:6px">+</b><i></i><b style="bottom:6px">−</b></div>
+<svg id="dial" aria-hidden="true"></svg>
+<button class="round" id="home" aria-label="Stage setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg></button>
+<button class="round" id="libBtn" aria-label="Models"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/></svg></button>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="foldLine"></div>
+<video id="cam" playsinline muted autoplay aria-hidden="true" style="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none"></video>
+<input id="file" type="file" hidden>
+
+<div class="layer" id="setup" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
+  <div class="eyebrow">DUHOLO</div>
+  <h1 id="setupTitle">Set up your stage</h1>
+  <p>Turn the phone so the fold runs left to right, then open it like a laptop on a table. Between 100° and 135° looks best.</p>
+  <div class="lbl">FOLD ANGLE</div>
+  <div class="pill"><button id="fMinus" aria-label="Less">−</button><span id="fVal">115°</span><button id="fPlus" aria-label="More">+</button></div>
+  <div class="fine" id="motionNote">Set this to match your phone. On iPhone, a web page can't read the hinge directly.</div>
+  <svg id="foldArt" viewBox="0 0 260 170"></svg>
+  <button class="btn" id="goTrack">Start with eye tracking</button>
+  <button class="btn ghost" id="goTouch">Start without the camera</button>
+  <button class="link" id="goFlat">Just browsing on a flat screen</button>
+  <div class="fine">Eye tracking runs on this phone. No camera frames leave it.</div>
+</div>
+
+<div class="layer" id="settings" role="dialog" aria-modal="true" aria-label="Settings"><div class="scrim" data-close></div><div class="sheet">
+  <h2>Settings <button class="x" data-close aria-label="Close">×</button></h2>
+  <h3>STAGE</h3>
+  <div class="row"><label for="sFold">Fold angle</label><input type="range" id="sFold" min="90" max="180" step="1"><output id="oFold"></output></div>
+  <div class="row"><label for="sFoldPos">Fold position on screen</label><input type="range" id="sFoldPos" min="0.3" max="0.7" step="0.005"><output id="oFoldPos"></output></div>
+  <div class="row"><label for="sDiag">Screen size (inches, diagonal)</label><input type="range" id="sDiag" min="5" max="13" step="0.1"><output id="oDiag"></output></div>
+  <div class="row"><label>Look</label><div class="seg" id="segTheme"><button data-v="blue">Classic blue</button><button data-v="cyan">Cyan glow</button></div></div>
+  <div class="row"><label>Turntable</label><div class="seg" id="segSpin"><button data-v="0">Still</button><button data-v="1">Slow spin</button></div></div>
+  <h3>EYE TRACKING</h3>
+  <div class="row"><label>Tracking</label><div class="seg" id="segTrack"><button data-v="cam">Camera</button><button data-v="touch">Finger drag</button></div></div>
+  <div class="row"><label>Camera is near the</label><div class="seg" id="segCam"><button data-v="tl">Top left</button><button data-v="tc">Top middle</button><button data-v="tr">Top right</button><button data-v="ml">Left edge</button><button data-v="mr">Right edge</button></div></div>
+  <div class="row"><label for="sFov">Camera field of view</label><input type="range" id="sFov" min="40" max="120" step="1"><output id="oFov"></output></div>
+  <div class="row"><label>Mirror</label><div class="seg" id="segFlip"><button data-v="x">Flip left/right</button><button data-v="y">Flip up/down</button></div></div>
+  <div class="row"><button class="btn ghost" id="calCenter" style="margin:4px 0">Sit centred, then tap here</button><button class="btn ghost" id="calDist" style="margin:4px 0">Sit 40 cm away, then tap here</button></div>
+  <div class="row"><label>Camera preview</label><div class="seg" id="segPrev"><button data-v="0">Hidden</button><button data-v="1">Shown</button></div></div>
+  <h3>HELP ME DEBUG</h3>
+  <div class="row"><button class="btn ghost" id="copyDiag" style="margin:4px 0">Copy diagnostics for Claude</button><button class="btn ghost" id="reset" style="margin:4px 0">Reset all settings</button></div>
+  <textarea id="diag" readonly></textarea>
+</div></div>
+
+<div class="layer" id="library" role="dialog" aria-modal="true" aria-label="Models"><div class="scrim" data-close></div><div class="sheet">
+  <h2>Models <button class="x" data-close aria-label="Close">×</button></h2>
+  <div class="cards" id="cards"></div>
+  <button class="btn" id="openFile" style="margin-top:14px">Open an STL or 3MF file</button>
+  <div class="fine">Files open on this phone only and are never uploaded. Big prints (over about 1 million triangles) may be slow.</div>
+</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js" integrity="sha384-5UGTcMIxVUKFeJH0zOS3lqMAZNBG+fCXJbi3UglUq6ABO4MQJu6rxNa+MPP+qtwq" crossorigin="anonymous"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const toastEl=$('toast');let toastT;
+function toast(msg,ms=3200){toastEl.textContent=msg;toastEl.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>toastEl.classList.remove('show'),ms)}
+const LOG=[];function log(...a){const s=new Date().toISOString().slice(11,19)+' '+a.join(' ');LOG.push(s);if(LOG.length>80)LOG.shift();console.log('[duholo]',s)}
+window.addEventListener('error',e=>log('ERR',e.message));
+if(!window.THREE){document.body.innerHTML='<p style="padding:24px">The 3D library did not load. Check your connection and reload.</p>';throw new Error('no three')}
+
+/* ---------- settings ---------- */
+const DEF={fold:115,foldFrac:0.5,diag:7.6,theme:'blue',spin:0,track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage'};
+let S={...DEF};try{Object.assign(S,JSON.parse(localStorage.getItem('duholo.v1')||'{}'))}catch(e){}
+let saveT;function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('duholo.v1',JSON.stringify(S))}catch(e){}},300)}
+
+/* ---------- renderer & scene ---------- */
+const V3=THREE.Vector3;
+const renderer=new THREE.WebGLRenderer({canvas:$('gl'),antialias:true,alpha:false});
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setClearColor(0x000000,1);
+const scene=new THREE.Scene();
+const cam=new THREE.PerspectiveCamera();
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clock=new THREE.Clock();
+
+const THEMES={blue:{dot:new THREE.Color('#3d6bff'),lo:new THREE.Color('#1e3cff'),hi:new THREE.Color('#eef1ff'),rim:new THREE.Color('#7fa2ff'),ring:new THREE.Color('#6fa0ff'),glass:0},
+              cyan:{dot:new THREE.Color('#13b9ff'),lo:new THREE.Color('#0a6cff'),hi:new THREE.Color('#bff6ff'),rim:new THREE.Color('#5ff0ff'),ring:new THREE.Color('#4ff3ff'),glass:1}};
+
+const dotMat=()=>new THREE.ShaderMaterial({extensions:{derivatives:true},
+  uniforms:{uSize:{value:new THREE.Vector2(100,100)},uCol:{value:new THREE.Color()},uRing:{value:new THREE.Color()},uGlow:{value:new THREE.Vector2(-999,-999)},uGlowR:{value:30},uShadow:{value:0},uRingOn:{value:0},uT:{value:0},uSp:{value:5.6}},
+  vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+  fragmentShader:`uniform vec2 uSize,uGlow;uniform vec3 uCol,uRing;uniform float uGlowR,uShadow,uRingOn,uT,uSp;varying vec2 vUv;
+  void main(){vec2 p=vUv*uSize;vec2 c=mod(p,uSp)-uSp*.5;float d=length(c);float aa=max(fwidth(d),.05);
+  float dotA=1.-smoothstep(.95-aa,.95+aa,d);float g=distance(p,uGlow);
+  float glow=exp(-g*g/(2.*uGlowR*uGlowR));
+  vec3 col=uCol*dotA*(.45+1.1*glow);
+  float sh=exp(-g*g/(2.*pow(uGlowR*.55,2.)))*uShadow;col*=1.-.8*sh;
+  float ring=exp(-pow((g-uGlowR*1.05)/1.2,2.))*uRingOn*(.55+.45*sin(uT*2.));col+=uRing*ring*.8;
+  vec2 e=min(p,uSize-p);float edge=smoothstep(0.,6.,min(e.x,e.y));
+  gl_FragColor=vec4(col*edge,1.);}`});
+const holoMat=(dark)=>new THREE.ShaderMaterial({side:THREE.DoubleSide,
+  uniforms:{uLo:{value:new THREE.Color()},uHi:{value:new THREE.Color()},uRim:{value:new THREE.Color()},uT:{value:0},uDark:{value:dark?1:0},uGlass:{value:0},uScan:{value:1}},
+  vertexShader:`varying vec3 vN;varying vec3 vW;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*viewMatrix*w;}`,
+  fragmentShader:`uniform vec3 uLo,uHi,uRim;uniform float uT,uDark,uGlass,uScan;varying vec3 vN;varying vec3 vW;
+  void main(){vec3 N=normalize(vN);if(!gl_FrontFacing)N=-N;vec3 V=normalize(cameraPosition-vW);
+  float l=max(dot(N,normalize(vec3(.35,.85,.45))),0.);float l2=max(dot(N,normalize(vec3(-.6,.3,.7))),0.)*.35;
+  float fr=pow(1.-abs(dot(N,V)),2.4);
+  vec3 c=mix(uLo,uHi,smoothstep(.25,1.,l+l2));c=mix(c,uLo*.25,uDark*.8);
+  c+=uRim*fr*(.55+uGlass*.8);
+  float scan=.93+.07*sin(vW.y*1.6-uT*5.);c*=mix(1.,scan,uScan);
+  c=mix(c,c*.6+uRim*.35*fr,uGlass*.5);
+  gl_FragColor=vec4(c,1.);}`});
+const glowMat=new THREE.MeshBasicMaterial({color:0xffffff}),redMat=new THREE.MeshBasicMaterial({color:0xff4d3d});
+
+const wallMesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),dotMat());
+const floorMesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1),dotMat());
+wallMesh.matrixAutoUpdate=floorMesh.matrixAutoUpdate=false;
+scene.add(wallMesh,floorMesh);
+const pivot=new THREE.Group();scene.add(pivot);
+const spinner=new THREE.Group();pivot.add(spinner);
+const matA=holoMat(false),matD=holoMat(true);
+
+/* ---------- built-in models (unit height = 1) ---------- */
+function buildPip(){
+  const g=new THREE.Group();const add=(geo,m,x,y,z,rx=0,ry=0,rz=0,s)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.rotation.set(rx,ry,rz);if(s)o.scale.set(...s);g.add(o);return o};
+  for(const sx of[-1,1]){add(new THREE.CapsuleGeometry(.06,.14,6,16),matA,.1*sx,.06,.03,Math.PI/2);
+    add(new THREE.CylinderGeometry(.04,.045,.16,16),matA,.1*sx,.17,0);
+    add(new THREE.CapsuleGeometry(.04,.2,6,14),matA,.27*sx,.45,0,0,0,.35*sx);
+    add(new THREE.SphereGeometry(.055,16,12),matA,.33*sx,.31,0);}
+  add(new THREE.CapsuleGeometry(.2,.14,10,28),matA,0,.42,0,0,0,0,[1,1,.85]);
+  add(new THREE.TorusGeometry(.205,.018,10,40),matD,0,.37,0,Math.PI/2,0,0,[1,.85,1]);
+  add(new THREE.CircleGeometry(.045,24),glowMat,0,.47,.172);
+  add(new THREE.CylinderGeometry(.06,.08,.07,20),matD,0,.66,0);
+  add(new THREE.SphereGeometry(.2,40,28),matA,0,.8,0,0,0,0,[1.15,.88,1]);
+  add(new THREE.SphereGeometry(.205,40,14,Math.PI*1.15,Math.PI*.7,Math.PI*.36,Math.PI*.26),matD,0,.8,0,0,0,0,[1.16,.9,1.02]);
+  for(const sx of[-1,1]){add(new THREE.SphereGeometry(.032,16,12),glowMat,.075*sx,.81,.178);
+    add(new THREE.CylinderGeometry(.045,.045,.05,20),matD,.235*sx,.8,0,0,0,Math.PI/2);}
+  add(new THREE.CylinderGeometry(.008,.008,.12,8),matA,.05,1.0,0,0,0,-.2);
+  add(new THREE.SphereGeometry(.028,16,12),redMat,.063,1.06,0);
+  return g;
+}
+function buildKnot(){const g=new THREE.Group();const m=new THREE.Mesh(new THREE.TorusKnotGeometry(.26,.075,260,28,2,3),matA);m.position.y=.55;g.add(m);
+  const b=new THREE.Mesh(new THREE.CylinderGeometry(.06,.12,.2,24),matD);b.position.y=.1;g.add(b);return g}
+function buildCrystal(){const g=new THREE.Group();const geo=new THREE.OctahedronGeometry(.3,0);geo.scale(1,1.6,1);const m=new THREE.Mesh(geo,matA);m.position.y=.52;g.add(m);
+  for(let i=0;i<5;i++){const s=new THREE.Mesh(new THREE.OctahedronGeometry(.07,0),matA);const a=i/5*Math.PI*2;s.position.set(Math.cos(a)*.38,.5+.15*Math.sin(a*2),Math.sin(a)*.38);s.scale.y=1.6;s.userData.orbit=a;g.add(s)}return g}
+const BUILTIN=[{id:'pip',name:'Pip',sub:'Little robot, built in',make:buildPip},{id:'knot',name:'Knot',sub:'Trefoil sculpture',make:buildKnot},{id:'crystal',name:'Crystal',sub:'Floating gem with moons',make:buildCrystal}];
+let current=null,currentName='Pip',fileModel=null;
+
+function setModel(obj,name){if(current){spinner.remove(current);current.traverse(o=>o.geometry?.dispose())}
+  current=obj;currentName=name;spinner.add(obj);layout();log('model',name)}
+function useBuiltin(id){const b=BUILTIN.find(x=>x.id===id)||BUILTIN[0];S.model=b.id;save();setModel(b.make(),b.name);renderCards()}
+
+/* ---------- STL / 3MF ---------- */
+function parseSTL(buf){const dv=new DataView(buf);
+  if(buf.byteLength>=84){const n=dv.getUint32(80,true),head=new TextDecoder().decode(new Uint8Array(buf,0,Math.min(buf.byteLength,512)));
+    if(n>0&&(84+n*50===buf.byteLength||(84+n*50<=buf.byteLength&&!/facet/.test(head)))){const pos=new Float32Array(n*9);
+    for(let i=0;i<n;i++){const o=84+i*50+12;for(let k=0;k<9;k++)pos[i*9+k]=dv.getFloat32(o+k*4,true)}return pos}}
+  const txt=new TextDecoder().decode(buf);const re=/vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)/g;const a=[];let m;
+  while((m=re.exec(txt)))a.push(+m[1],+m[2],+m[3]);if(!a.length)throw new Error('No triangles found in this STL');return new Float32Array(a)}
+async function unzip(buf){const dv=new DataView(buf),u8=new Uint8Array(buf);let e=-1;
+  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-66000);i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break}
+  if(e<0)throw new Error('This 3MF is not a valid zip');const cnt=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const out={};const td=new TextDecoder();
+  for(let i=0;i<cnt;i++){if(dv.getUint32(p,true)!==0x02014b50)break;const method=dv.getUint16(p+10,true),csize=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+    const name=td.decode(u8.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+    if(!/\.model$/i.test(name))continue;const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true);const data=u8.slice(ds,ds+csize);
+    if(method===0)out[name]=td.decode(data);else if(method===8){const s=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));out[name]=await new Response(s).text()}}
+  return out}
+function m3mf(str){const m=new THREE.Matrix4();if(!str)return m;const v=str.trim().split(/\s+/).map(Number);if(v.length!==12)return m;
+  m.set(v[0],v[3],v[6],v[9], v[1],v[4],v[7],v[10], v[2],v[5],v[8],v[11], 0,0,0,1);return m}
+async function parse3MF(buf){const files=await unzip(buf);const objs={};let main=null;
+  for(const[path,xml]of Object.entries(files)){const doc=new DOMParser().parseFromString(xml,'application/xml');const key='/'+path.replace(/^\//,'');
+    if(/3dmodel\.model$/i.test(path)||!main)if(doc.getElementsByTagNameNS('*','build').length)main={key,doc};
+    for(const o of doc.getElementsByTagNameNS('*','object'))objs[key+'#'+o.getAttribute('id')]=o}
+  if(!main)throw new Error('No build section in this 3MF');const out=[];let tris=0;
+  const emit=(key,mat,depth)=>{const o=objs[key];if(!o||depth>8)return;const mesh=o.getElementsByTagNameNS('*','mesh')[0];
+    if(mesh){const vs=[...mesh.getElementsByTagNameNS('*','vertex')].map(v=>new V3(+v.getAttribute('x'),+v.getAttribute('y'),+v.getAttribute('z')).applyMatrix4(mat));
+      for(const t of mesh.getElementsByTagNameNS('*','triangle')){for(const a of['v1','v2','v3']){const p=vs[+t.getAttribute(a)];if(p)out.push(p.x,p.y,p.z)}tris++}}
+    const fileKey=key.split('#')[0];
+    for(const c of o.getElementsByTagNameNS('*','component')){const path=c.getAttribute('p:path')||c.getAttributeNS('*','path')||[...c.attributes].find(a=>/(^|:)path$/.test(a.name))?.value;
+      emit((path?('/'+path.replace(/^\//,'')):fileKey)+'#'+c.getAttribute('objectid'),mat.clone().multiply(m3mf(c.getAttribute('transform'))),depth+1)}};
+  for(const it of main.doc.getElementsByTagNameNS('*','item'))emit(main.key+'#'+it.getAttribute('objectid'),m3mf(it.getAttribute('transform')),0);
+  if(!out.length)throw new Error('No meshes found in this 3MF');log('3mf tris',tris);return new Float32Array(out)}
+function meshFromPositions(pos){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  g.rotateX(-Math.PI/2);g.computeBoundingBox();const b=g.boundingBox,sz=new V3();b.getSize(sz);const c=new V3();b.getCenter(c);
+  g.translate(-c.x,-b.min.y,-c.z);const k=1/Math.max(sz.y,sz.x*.75,sz.z*.75,1e-6);g.scale(k,k,k);g.computeVertexNormals();
+  const m=new THREE.Mesh(g,matA);m.userData.own=true;const grp=new THREE.Group();grp.add(m);return grp}
+async function loadFile(f){if(!/\.(stl|3mf)$/i.test(f.name))return toast('Duholo opens .stl and .3mf files. That one is '+(f.name.split('.').pop()||'unknown')+'.',5000);
+  toast('Opening '+f.name+'…',8000);try{const buf=await f.arrayBuffer();
+  const pos=/\.3mf$/i.test(f.name)?await parse3MF(buf):parseSTL(buf);const tris=pos.length/9;
+  fileModel={name:f.name,make:()=>meshFromPositions(pos.slice())};setModel(fileModel.make(),f.name);S.model='file';renderCards();closeAll();
+  toast(f.name+' · '+tris.toLocaleString()+' triangles');log('loaded',f.name,tris)}catch(e){toast('Could not open that file: '+e.message,6000);log('load fail',e.message)}}
+$('file').addEventListener('change',e=>{const f=e.target.files[0];if(f)loadFile(f);e.target.value=''});
+document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f)loadFile(f)});
+
+/* ---------- geometry of the folded screen (millimetres, origin at fold centre) ---------- */
+const G={W:1,H:1,foldPx:0,pxmm:1,wm:100,wallH:60,floorD:60,wdir:new V3(),wn:new V3(),scr:[],pivot:new V3(),size:60,flat:false};
+function basisPlace(mesh,pa,vr,vu,w,h){const vn=new V3().crossVectors(vr,vu).normalize();const m=new THREE.Matrix4().makeBasis(vr.clone().multiplyScalar(w),vu.clone().multiplyScalar(h),vn);
+  const c=pa.clone().addScaledVector(vr,w/2).addScaledVector(vu,h/2);m.setPosition(c);mesh.matrix.copy(m);mesh.matrixWorldNeedsUpdate=true;mesh.material.uniforms.uSize.value.set(w,h)}
+function layout(){const W=innerWidth,H=innerHeight;G.W=W;G.H=H;renderer.setSize(W,H,false);
+  const sw=screen.width,sh=screen.height;G.pxmm=Math.hypot(sw,sh)/(S.diag*25.4);G.flat=S.mode==='flat';
+  G.wm=W/G.pxmm;const th=THREE.MathUtils.degToRad(S.fold);
+  if(G.flat){G.foldPx=H;G.wallH=H/G.pxmm;G.floorD=0;G.wdir.set(0,1,0);G.wn.set(0,0,1);
+    const pa=new V3(-G.wm/2,0,0);G.scr=[{pa,pb:new V3(G.wm/2,0,0),pc:new V3(-G.wm/2,G.wallH,0),vp:[0,0,W,H]}];
+    const D=Math.min(G.wm,G.wallH)*.9,y0=G.wallH*.2;basisPlace(wallMesh,new V3(-G.wm/2,y0,-D),new V3(1,0,0),new V3(0,1,0),G.wm,G.wallH-y0);
+    basisPlace(floorMesh,new V3(-G.wm/2,y0,0),new V3(1,0,0),new V3(0,0,-1),G.wm,D);G.pivot.set(0,y0,-D*.5);G.size=Math.min(G.wallH*.42,D*.8)}
+  else{G.foldPx=Math.round(H*S.foldFrac);G.wallH=G.foldPx/G.pxmm;G.floorD=(H-G.foldPx)/G.pxmm;
+    G.wdir.set(0,Math.sin(th),Math.cos(th));G.wn.set(0,-Math.cos(th),Math.sin(th));
+    const wpa=new V3(-G.wm/2,0,0),wpb=new V3(G.wm/2,0,0),wpc=wpa.clone().addScaledVector(G.wdir,G.wallH);
+    const fpa=new V3(-G.wm/2,0,G.floorD),fpb=new V3(G.wm/2,0,G.floorD),fpc=new V3(-G.wm/2,0,0);
+    G.scr=[{pa:wpa,pb:wpb,pc:wpc,vp:[0,H-G.foldPx,W,G.foldPx]},{pa:fpa,pb:fpb,pc:fpc,vp:[0,0,W,H-G.foldPx]}];
+    basisPlace(wallMesh,wpa,new V3(1,0,0),G.wdir,G.wm,G.wallH);basisPlace(floorMesh,fpa,new V3(1,0,0),new V3(0,0,-1),G.wm,G.floorD);
+    G.pivot.set(0,0,G.floorD*.4);G.size=Math.min(G.wallH*.75,G.floorD*.95,G.wm*.5)}
+  pivot.position.copy(G.pivot);pivot.scale.setScalar(G.size*S.scale);
+  placeUI();updateAngleUI()}
+
+/* ---------- generalised off-axis projection (Kooima) ---------- */
+const _vr=new V3(),_vu=new V3(),_vn=new V3(),_va=new V3(),_vb=new V3(),_vc=new V3(),_m=new THREE.Matrix4();
+function offAxis(s,pe){_vr.subVectors(s.pb,s.pa).normalize();_vu.subVectors(s.pc,s.pa).normalize();_vn.crossVectors(_vr,_vu).normalize();
+  _va.subVectors(s.pa,pe);_vb.subVectors(s.pb,pe);_vc.subVectors(s.pc,pe);let d=-_va.dot(_vn);if(d<20)d=20;const n=4,f=4000;
+  cam.projectionMatrix.makePerspective(_vr.dot(_va)*n/d,_vr.dot(_vb)*n/d,_vu.dot(_vc)*n/d,_vu.dot(_va)*n/d,n,f);
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();_m.makeBasis(_vr,_vu,_vn);cam.quaternion.setFromRotationMatrix(_m);cam.position.copy(pe);cam.updateMatrixWorld(true)}
+
+/* ---------- eye position: finger orbit or camera ---------- */
+const eye=new V3(0,230,420),eyeT=new V3(0,230,420);let orbit={yaw:0,pitch:.5,r:430};
+function orbitEye(){const c=G.pivot.clone();c.y+=G.size*.4;const cp=Math.cos(orbit.pitch);
+  if(G.flat)eyeT.set(c.x+Math.sin(orbit.yaw)*cp*orbit.r,G.wallH*.5+Math.sin(orbit.pitch-.5)*orbit.r,Math.cos(orbit.yaw)*cp*orbit.r);
+  else eyeT.set(c.x+Math.sin(orbit.yaw)*cp*orbit.r,c.y+Math.sin(orbit.pitch)*orbit.r,c.z+Math.cos(orbit.yaw)*cp*orbit.r)}
+// one-euro filter
+class OneEuro{constructor(mc=1.2,b=.02){this.mc=mc;this.b=b;this.x=null;this.dx=0;this.t=0}
+  f(x,t){if(this.x===null){this.x=x;this.t=t;return x}const dt=Math.max((t-this.t)/1000,1e-3);this.t=t;const a=c=>1/(1+1/(2*Math.PI*c*dt));
+    const dx=(x-this.x)/dt;this.dx+=a(1)*(dx-this.dx);const c=this.mc+this.b*Math.abs(this.dx);this.x+=a(c)*(x-this.x);return this.x}}
+const filt=[new OneEuro(),new OneEuro(),new OneEuro(.8,.01)];
+const T={gen:0,on:false,ok:false,lm:null,video:$('cam'),last:0,fps:0,frames:0,fpsT:0,ipd:0,raw:null,lost:0,err:''};
+function camLocal(){const w=G.wm,h=G.wallH,e=6;return({tl:[-w/2+e,h-e],tc:[0,h-e],tr:[w/2-e,h-e],ml:[-w/2+e,h*.5],mr:[w/2-e,h*.5]})[S.camAt]||[0,h-e]}
+async function startTracking(){if(T.on)return;T.on=true;const gen=++T.gen,stale=()=>gen!==T.gen;setLed('wait');toast('Starting the camera…',6000);
+  try{if(!navigator.mediaDevices?.getUserMedia)throw new Error('This browser has no camera access here');
+    const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
+    if(stale()){st.getTracks().forEach(t=>t.stop());return}
+    T.video.srcObject=st;await T.video.play();log('cam',T.video.videoWidth+'x'+T.video.videoHeight);
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';const vis=await import(base+'/vision_bundle.mjs');
+    const fs=await vis.FilesetResolver.forVisionTasks(base+'/wasm');
+    const opt=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',delegate:d},runningMode:'VIDEO',numFaces:1});
+    let lm;try{lm=await vis.FaceLandmarker.createFromOptions(fs,opt('GPU'))}catch(e){log('gpu fail',e.message);lm=await vis.FaceLandmarker.createFromOptions(fs,opt('CPU'))}
+    if(stale()){lm.close?.();return}T.lm=lm;
+    S.track='cam';save();syncSettings();toast('Eye tracking on. Move your head to look around.');log('tracker ready')}
+  catch(e){if(stale())return;stopTracking();T.err=e.message||String(e);S.track='touch';syncSettings();
+    toast((/denied|allowed|permission/i.test(T.err)?'Camera permission was refused. ':'Camera not available here. ')+'Drag with a finger to look around.',6000);log('track fail',T.err)}}
+function stopTracking(){T.gen++;T.on=false;T.ok=false;T.lm?.close?.();T.lm=null;const s=T.video.srcObject;if(s)s.getTracks().forEach(t=>t.stop());T.video.srcObject=null;setLed('')}
+function setLed(c){const l=$('led');l.className=c;l.setAttribute('aria-label',{on:'Eye tracking: following you',wait:'Eye tracking: looking for you'}[c]||'Eye tracking off')}
+const dbg=$('camDbg').getContext('2d');
+function trackStep(now){const v=T.video;if(!T.lm||v.readyState<2||v.currentTime===T.last)return;T.last=v.currentTime;
+  let r;try{r=T.lm.detectForVideo(v,now)}catch(e){T.err=e.message;return}
+  T.frames++;if(now-T.fpsT>1000){T.fps=T.frames;T.frames=0;T.fpsT=now}
+  const vw=v.videoWidth,vh=v.videoHeight,L=r.faceLandmarks&&r.faceLandmarks[0];
+  if(S.preview){dbg.drawImage(v,0,0,160,120)}
+  if(!L){T.ok=false;T.lost++;setLed('wait');return}
+  const p=i=>L[i]?[L[i].x*vw,L[i].y*vh]:null;const a=p(468)||mid(p(33),p(133)),b=p(473)||mid(p(362),p(263));
+  const u=(a[0]+b[0])/2,vv=(a[1]+b[1])/2,ipd=Math.hypot(a[0]-b[0],a[1]-b[1]);T.ipd=ipd;
+  const f=(vw/2)/Math.tan(THREE.MathUtils.degToRad(S.fov)/2);const Z=f*63/Math.max(ipd,1)*S.depthK;
+  let X=-(u-vw/2)/f*Z,Y=-(vv-vh/2)/f*Z;if(S.flipX)X=-X;if(S.flipY)Y=-Y;
+  const [cx,cy]=camLocal();const loc=new V3(cx+X+S.offX,cy+Y+S.offY,Z);T.raw=loc.clone();
+  const w=new V3(loc.x,0,0).addScaledVector(G.wdir,loc.y).addScaledVector(G.wn,loc.z);
+  eyeT.set(filt[0].f(w.x,now),filt[1].f(w.y,now),filt[2].f(w.z,now));T.ok=true;T.lost=0;setLed('on');
+  if(S.preview){dbg.fillStyle='#3cff6e';for(const q of[a,b])dbg.fillRect(q[0]/vw*160-2,q[1]/vh*120-2,4,4)}}
+function mid(a,b){return[(a[0]+b[0])/2,(a[1]+b[1])/2]}
+
+/* ---------- UI: zoom slider, turntable dial ---------- */
+const zoom=$('zoom'),dial=$('dial');
+function placeUI(){const W=G.W,H=G.H,wallPx=G.foldPx;
+  const zh=Math.min(300,Math.max(120,wallPx*.62));zoom.style.height=zh+'px';zoom.style.top=((wallPx-zh)/2)+'px';zoom.style.right='calc(14px + env(safe-area-inset-right))';
+  const k=(S.scale-.4)/1.6;zoom.querySelector('i').style.top=(zh-24-(zh-48)*k)+'px';zoom.setAttribute('aria-valuenow',Math.round(S.scale*100));
+  const fH=G.flat?H*.42:H-G.foldPx,y0=G.flat?H-fH:G.foldPx;dial.style.top=y0+'px';dial.style.height=fH+'px';dial.setAttribute('viewBox',`0 0 ${W} ${fH}`);
+  const R=Math.min(W*.42,fH*.62),cx=W/2,cy=Math.min(fH*.3,fH-R-12);G.dial={cx,cy:cy+y0,ly:cy,R};
+  const arc=`M ${cx-R} ${cy} A ${R} ${R} 0 0 0 ${cx+R} ${cy}`;let ticks='';
+  for(let i=0;i<72;i++){const a=Math.PI*2*i/72,big=i%6===0,d=big?11:6;
+    ticks+=`<line x1="${(cx+Math.cos(a)*(R-d)).toFixed(1)}" y1="${(cy+Math.sin(a)*(R-d)).toFixed(1)}" x2="${(cx+Math.cos(a)*(R+d)).toFixed(1)}" y2="${(cy+Math.sin(a)*(R+d)).toFixed(1)}" stroke="#5a6488" stroke-width="${big?2.2:1}"/>`}
+  dial.innerHTML=`<defs><clipPath id="lowHalf"><rect x="0" y="${cy+1}" width="${W}" height="${fH}"/></clipPath></defs><path d="${arc}" fill="none" stroke="rgba(235,240,255,.8)" stroke-width="34" stroke-linecap="round"/><g clip-path="url(#lowHalf)"><g id="ticks">${ticks}</g></g><path class="hit" d="${arc}" fill="none" stroke="transparent" stroke-width="64"/>`;
+  spinTicks();
+  dial.querySelector('.hit').addEventListener('pointerdown',dialDown)}
+let dialDrag=null;
+function spinTicks(){const g=document.getElementById('ticks');if(g&&G.dial)g.setAttribute('transform',`rotate(${(-THREE.MathUtils.radToDeg(S.rot)).toFixed(2)} ${G.dial.cx} ${G.dial.ly})`)}
+function dialDown(e){e.stopPropagation();dialDrag={a:Math.atan2(e.clientY-G.dial.cy,e.clientX-G.dial.cx),rot:S.rot};S.spin=0;save();syncSettings()}
+function setScale(v){S.scale=THREE.MathUtils.clamp(v,.4,2);save();layout()}
+function zoomAt(y){const r=zoom.getBoundingClientRect();setScale(.4+(1-Math.min(1,Math.max(0,(y-r.top-24)/(r.height-48))))*1.6)}
+zoom.addEventListener('pointerdown',e=>{e.stopPropagation();zoom.setPointerCapture(e.pointerId);zoomAt(e.clientY);zoom.onpointermove=ev=>zoomAt(ev.clientY)});
+for(const ev of['pointerup','pointercancel'])zoom.addEventListener(ev,()=>zoom.onpointermove=null);
+zoom.addEventListener('keydown',e=>{const d={ArrowUp:.1,ArrowRight:.1,ArrowDown:-.1,ArrowLeft:-.1}[e.key];if(d){e.preventDefault();setScale(S.scale+d)}});
+let drag=null;const touches=new Map();let pinch0=null;
+const spread=()=>{const p=[...touches.values()];return Math.hypot(p[0][0]-p[1][0],p[0][1]-p[1][1])};
+$('gl').addEventListener('pointerdown',e=>{touches.set(e.pointerId,[e.clientX,e.clientY]);if(touches.size===2){drag=null;pinch0={d:spread(),s:S.scale}}else drag={x:e.clientX,y:e.clientY,yaw:orbit.yaw,pitch:orbit.pitch}});
+$('gl').addEventListener('wheel',e=>{e.preventDefault();setScale(S.scale*(e.deltaY>0?.95:1.05))},{passive:false});
+addEventListener('pointermove',e=>{if(dialDrag){const a=Math.atan2(e.clientY-G.dial.cy,e.clientX-G.dial.cx);S.rot=dialDrag.rot-(a-dialDrag.a);spinTicks();save();return}
+  if(touches.has(e.pointerId)){touches.set(e.pointerId,[e.clientX,e.clientY]);if(pinch0&&touches.size===2)return setScale(pinch0.s*spread()/Math.max(pinch0.d,1))}
+  if(drag&&!T.on){orbit.yaw=THREE.MathUtils.clamp(drag.yaw-(e.clientX-drag.x)/G.W*2,-1.1,1.1);orbit.pitch=THREE.MathUtils.clamp(drag.pitch+(e.clientY-drag.y)/G.H*1.6,.08,1.25)}});
+for(const ev of['pointerup','pointercancel'])addEventListener(ev,e=>{dialDrag=null;drag=null;touches.delete(e.pointerId);if(touches.size<2)pinch0=null});
+addEventListener('keydown',e=>{if(e.key==='Escape')return closeAll();if(document.querySelector('.layer.open')||e.target===zoom)return;
+  const r={ArrowLeft:-.15,ArrowRight:.15}[e.key],z={ArrowUp:.1,ArrowDown:-.1}[e.key];if(r){S.rot+=r;spinTicks();save()}if(z)setScale(S.scale+z)});
+
+/* ---------- setup screen ---------- */
+function updateAngleUI(){$('angle').textContent=Math.round(S.fold)+'°';$('fVal').textContent=Math.round(S.fold)+'°';
+  const th=THREE.MathUtils.degToRad(S.fold),hx=110,hy=135,L=100,ax=hx+L*Math.cos(th),ay=hy-L*Math.sin(th);
+  const sh=`M${hx+115} ${hy} L${hx} ${hy} L${ax.toFixed(1)} ${ay.toFixed(1)}`;
+  $('foldArt').innerHTML=`<line x1="10" y1="${hy+8}" x2="250" y2="${hy+8}" stroke="#2c3350" stroke-width="2"/>
+  <path d="${sh}" fill="none" stroke="#e9edff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="${sh}" fill="none" stroke="#3d6bff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M${hx+34} ${hy} A34 34 0 0 0 ${(hx+34*Math.cos(th)).toFixed(1)} ${(hy-34*Math.sin(th)).toFixed(1)}" fill="none" stroke="#9aa6c8" stroke-dasharray="3 4"/>
+  <circle cx="${(hx+L*.82*Math.cos(th)).toFixed(1)}" cy="${(hy-L*.82*Math.sin(th)).toFixed(1)}" r="4" fill="#3cff6e"/>`}
+function setFold(v){S.fold=THREE.MathUtils.clamp(Math.round(v),90,180);save();layout();syncSettings()}
+$('fMinus').onclick=()=>setFold(S.fold-5);$('fPlus').onclick=()=>setFold(S.fold+5);
+function closeAll(){for(const l of document.querySelectorAll('.layer'))l.classList.remove('open')}
+function openLayer(id){closeAll();const l=$(id);l.classList.add('open');setTimeout(()=>l.querySelector('button')?.focus({preventScroll:true}),30)}
+function enter(mode,track){S.mode=mode;save();closeAll();layout();orbit={yaw:0,pitch:mode==='flat'?.5:.55,r:mode==='flat'?380:430};
+  if(track)startTracking();else{stopTracking();S.track='touch';syncSettings();toast('Drag anywhere on the stage to move your viewpoint.')}
+  if(mode!=='stage')return;
+  if(innerWidth>innerHeight*1.05)toast('Tip: turn the phone so the fold runs left to right.',5000);
+  else if(!navigator.standalone&&!matchMedia('(display-mode: standalone)').matches&&!S.hintedHome){S.hintedHome=1;save();setTimeout(()=>toast('For the best fit, use Share, then Add to Home Screen. Or line up Fold position in Settings.',6000),3500)}}
+$('goTrack').onclick=()=>enter('stage',true);$('goTouch').onclick=()=>enter('stage',false);$('goFlat').onclick=()=>enter('flat',false);
+$('home').onclick=()=>openLayer('setup');
+$('gear').onclick=()=>{syncSettings();openLayer('settings')};
+$('libBtn').onclick=()=>{renderCards();openLayer('library')};
+for(const el of document.querySelectorAll('[data-close]'))el.onclick=closeAll;
+$('openFile').onclick=()=>$('file').click();
+function renderCards(){const items=[...BUILTIN];if(fileModel)items.push({id:'file',name:fileModel.name,sub:'Your file'});
+  $('cards').innerHTML=items.map(b=>`<button class="card${S.model===b.id?' on':''}" data-id="${b.id}"><b></b><span></span></button>`).join('');
+  [...$('cards').children].forEach((c,i)=>{c.querySelector('b').textContent=items[i].name;c.querySelector('span').textContent=items[i].sub;
+    c.onclick=()=>{if(items[i].id==='file'){S.model='file';setModel(fileModel.make(),fileModel.name);renderCards()}else useBuiltin(items[i].id);closeAll()}})}
+
+/* ---------- settings sheet ---------- */
+const outOf=id=>$('o'+id.slice(1));
+const rng=(id,key,fmt,after)=>{const el=$(id);el.oninput=()=>{S[key]=+el.value;outOf(id).textContent=fmt(S[key]);save();(after||layout)()}};
+rng('sFold','fold',v=>v+'°');rng('sFoldPos','foldFrac',v=>Math.round(v*100)+'%',()=>{layout();const fl=$('foldLine');fl.style.top=G.foldPx+'px';fl.style.display='block';clearTimeout(fl.t);fl.t=setTimeout(()=>fl.style.display='none',2500)});rng('sDiag','diag',v=>v.toFixed(1)+'"');rng('sFov','fov',v=>v+'°',()=>{});
+const seg=(id,set)=>{for(const b of $(id).children)b.onclick=()=>{set(b.dataset.v);save();syncSettings();layout()}};
+seg('segTheme',v=>{S.theme=v;applyTheme()});seg('segSpin',v=>S.spin=+v);
+seg('segTrack',v=>{if(v==='cam')startTracking();else{stopTracking();S.track='touch'}});
+seg('segCam',v=>S.camAt=v);seg('segFlip',v=>{if(v==='x')S.flipX=!S.flipX;else S.flipY=!S.flipY});
+seg('segPrev',v=>S.preview=+v);
+function syncSettings(){const set=(id,v,o)=>{$(id).value=v;outOf(id).textContent=o};
+  set('sFold',S.fold,S.fold+'°');set('sFoldPos',S.foldFrac,Math.round(S.foldFrac*100)+'%');set('sDiag',S.diag,(+S.diag).toFixed(1)+'"');set('sFov',S.fov,S.fov+'°');
+  const on=(id,f)=>{for(const b of $(id).children)b.classList.toggle('on',f(b.dataset.v))};
+  on('segTheme',v=>v===S.theme);on('segSpin',v=>+v===+S.spin);on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);
+  $('camBox').classList.toggle('show',!!S.preview&&T.on);updateAngleUI()}
+$('calCenter').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.offX-=T.raw.x;save();toast('Centred. Left and right should now line up.')};
+$('calDist').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.depthK*=400/T.raw.z;save();toast('Distance calibrated to 40 cm.')};
+$('reset').onclick=()=>{S={...DEF,mode:S.mode,track:T.on?'cam':'touch',hintedHome:S.hintedHome};save();applyTheme();syncSettings();layout();toast('Settings reset.')};
+function diagText(){return JSON.stringify({app:'duholo-web 0.2',standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
+  orient:screen.orientation?.type,pxPerMm:+G.pxmm.toFixed(3),stageMm:{w:+G.wm.toFixed(1),wall:+G.wallH.toFixed(1),floor:+G.floorD.toFixed(1)},settings:S,
+  tracking:{on:T.on,ok:T.ok,fps:T.fps,ipdPx:+T.ipd.toFixed(1),video:[T.video.videoWidth,T.video.videoHeight],eyeLocalMm:T.raw&&T.raw.toArray().map(n=>+n.toFixed(1)),err:T.err},
+  eyeWorldMm:eye.toArray().map(n=>+n.toFixed(1)),model:currentName,log:LOG.slice(-30)},null,1)}
+$('copyDiag').onclick=async()=>{const t=diagText();const ta=$('diag');ta.value=t;ta.style.display='block';
+  try{await navigator.clipboard.writeText(t);toast('Copied. Paste it into your Claude thread.')}catch(e){ta.select();toast('Select all the text in the box and copy it.')}};
+
+/* ---------- theme & loop ---------- */
+function applyTheme(){const t=THEMES[S.theme]||THEMES.blue;for(const m of[wallMesh.material,floorMesh.material]){m.uniforms.uCol.value.copy(t.dot);m.uniforms.uRing.value.copy(t.ring)}
+  for(const m of[matA,matD]){m.uniforms.uLo.value.copy(t.lo);m.uniforms.uHi.value.copy(t.hi);m.uniforms.uRim.value.copy(t.rim);m.uniforms.uGlass.value=t.glass}
+  glowMat.color.set(S.theme==='cyan'?'#c8fbff':'#dff3ff')}
+let statusT=0;
+function frame(now){requestAnimationFrame(frame);const dt=Math.min(clock.getDelta(),.1),t=RM?0:clock.elapsedTime;
+  if(T.on)trackStep(now);
+  if(!(T.on&&(T.ok||T.lost<45)))orbitEye(); // hold the last eye briefly when the face drops out
+  eye.lerp(eyeT,1-Math.pow(.0005,dt));
+  if(S.spin)S.rot+=dt*.35;spinner.rotation.y=S.rot;if(S.spin)spinTicks();
+  if(current)current.traverse(o=>{if(o.userData.orbit!==undefined){const a=o.userData.orbit+t*.8;o.position.set(Math.cos(a)*.38,.5+.12*Math.sin(a*2),Math.sin(a)*.38);o.rotation.y=t}});
+  if(current)pivot.position.y=G.pivot.y+(S.model==='knot'||S.model==='crystal'?Math.sin(t*1.3)*G.size*.02:0);
+  for(const m of[matA,matD])m.uniforms.uT.value=t;
+  // glow & shadow under the model, in each plane's local mm coordinates
+  const R=G.size*S.scale*.32;const fu=floorMesh.material.uniforms,wu=wallMesh.material.uniforms;fu.uT.value=t;
+  if(G.flat){fu.uGlow.value.set(G.wm/2+G.pivot.x,-G.pivot.z);wu.uGlow.value.set(G.wm/2,G.size*S.scale*.4)}
+  else{fu.uGlow.value.set(G.wm/2+G.pivot.x,G.floorD-G.pivot.z);wu.uGlow.value.set(G.wm/2,G.size*S.scale*.35)}
+  fu.uGlowR.value=R;fu.uShadow.value=1;fu.uRingOn.value=1;wu.uGlowR.value=R*1.6;wu.uShadow.value=0;wu.uRingOn.value=0;
+  renderer.setScissorTest(false);renderer.clear();renderer.setScissorTest(true);
+  for(const s of G.scr){const[x,y,w,h]=s.vp;if(h<2)continue;renderer.setViewport(x,y,w,h);renderer.setScissor(x,y,w,h);offAxis(s,eye);renderer.render(scene,cam)}
+  if(now-statusT<250)return;statusT=now;
+  $('status').textContent=(T.on?(T.ok?'eye '+Math.round(eye.z)+' mm · '+T.fps+' fps':'looking for you…'):'finger mode')+' · '+currentName}
+
+/* ---------- boot ---------- */
+addEventListener('resize',()=>layout());screen.orientation?.addEventListener?.('change',()=>setTimeout(layout,200));
+if(S.model==='file')S.model='pip';S.track='touch'; // camera needs a tap to start, so every visit begins in finger mode
+applyTheme();syncSettings();useBuiltin(S.model);
+$('setup').classList.add('open');requestAnimationFrame(frame);
+window.__duholo={G,S,offAxis,parseSTL,parse3MF,meshFromPositions,eye,diagText};
+}
+</script>
+</body>
+</html>
