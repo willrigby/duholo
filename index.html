@@ -123,6 +123,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
   <div class="row"><label for="sFold">Fold angle</label><input type="range" id="sFold" min="90" max="180" step="1"><output id="oFold"></output></div>
   <div class="row"><label for="sFoldPos">Fold position on screen</label><input type="range" id="sFoldPos" min="0.3" max="0.7" step="0.005"><output id="oFoldPos"></output></div>
   <div class="row"><label for="sDiag">Screen size (inches, diagonal)</label><input type="range" id="sDiag" min="5" max="13" step="0.1"><output id="oDiag"></output></div>
+  <div class="row"><label>Finish</label><div class="seg" id="segFinish"><button data-v="real">Realistic</button><button data-v="holo">Hologram</button></div></div>
   <div class="row"><label>Look</label><div class="seg" id="segTheme"><button data-v="blue">Classic blue</button><button data-v="cyan">Cyan glow</button></div></div>
   <div class="row"><label>Auto turn</label><div class="seg" id="segSpin"><button data-v="drone">Drone flyby</button><button data-v="spin">Flat spin</button><button data-v="off">Off</button></div></div>
   <h3>EYE TRACKING</h3>
@@ -158,7 +159,7 @@ window.addEventListener('error',e=>log('ERR',e.message));
 if(!window.THREE){document.body.innerHTML='<p style="padding:24px">The 3D library did not load. Check your connection and reload.</p>';throw new Error('no three')}
 
 /* ---------- settings ---------- */
-const DEF={autoCenter:1,ver:3,auto:'drone',autoZoom:0,pitch:0,foldAuto:1,fold:115,foldFrac:0.5,diag:7.6,theme:'blue',track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage',autoFold:1,eyeSel:'both'};
+const DEF={finish:'real',autoCenter:1,ver:3,auto:'drone',autoZoom:0,pitch:0,foldAuto:1,fold:115,foldFrac:0.5,diag:7.6,theme:'blue',track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage',autoFold:1,eyeSel:'both'};
 let S={...DEF};try{const old=JSON.parse(localStorage.getItem('duholo.v1')||'{}');Object.assign(S,old);if(old.fold&&!(old.ver>=3)){S.auto='drone';S.ver=3}delete S.spin}catch(e){}
 let saveT;function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('duholo.v1',JSON.stringify(S))}catch(e){}},300)}
 
@@ -186,8 +187,10 @@ const dotMat=()=>new THREE.ShaderMaterial({extensions:{derivatives:true},
   float ring=exp(-pow((g-uGlowR*1.05)/1.2,2.))*uRingOn*(.55+.45*sin(uT*2.));col+=uRing*ring*.8;
   vec2 e=min(p,uSize-p);float edge=smoothstep(0.,6.,min(e.x,e.y));
   gl_FragColor=vec4(col*edge,1.);}`});
+/* shared by every model material: the realistic finish lights the model like a small object under a studio softbox, in step with the cast shadow */
+const SHU={uReal:{value:1},uRefl:{value:0},uAO:{value:1},uSz:{value:100},uL:{value:new THREE.Vector3(0,1,0)},uFloorPt:{value:new THREE.Vector3()},uWallPt:{value:new THREE.Vector3()},uWallN:{value:new THREE.Vector3(0,0,1)}};
 const holoMat=(dark,colored)=>new THREE.ShaderMaterial({side:THREE.DoubleSide,vertexColors:!!colored,
-  uniforms:{uLo:{value:new THREE.Color()},uHi:{value:new THREE.Color()},uRim:{value:new THREE.Color()},uT:{value:0},uDark:{value:dark?1:0},uGlass:{value:0},uScan:{value:1}},
+  uniforms:{...SHU,uLo:{value:new THREE.Color()},uHi:{value:new THREE.Color()},uRim:{value:new THREE.Color()},uT:{value:0},uDark:{value:dark?1:0},uGlass:{value:0},uScan:{value:1}},
   vertexShader:`varying vec3 vN;varying vec3 vW;varying vec3 vC;void main(){
   #ifdef USE_COLOR
   vC=color;
@@ -195,8 +198,30 @@ const holoMat=(dark,colored)=>new THREE.ShaderMaterial({side:THREE.DoubleSide,ve
   vC=vec3(1.);
   #endif
   vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*viewMatrix*w;}`,
-  fragmentShader:`uniform vec3 uLo,uHi,uRim;uniform float uT,uDark,uGlass,uScan;varying vec3 vN;varying vec3 vW;varying vec3 vC;
+  fragmentShader:`uniform vec3 uLo,uHi,uRim,uL,uFloorPt,uWallPt,uWallN;uniform float uT,uDark,uGlass,uScan,uReal,uRefl,uAO,uSz;varying vec3 vN;varying vec3 vW;varying vec3 vC;
+  vec3 env(vec3 r){ // a made-up studio: big soft light overhead, the key light, a cool strip to one side, and the glowing floor below
+    vec3 c=mix(uRim*.16,vec3(.05,.06,.08),smoothstep(-.35,.1,r.y));
+    c+=vec3(1.)*smoothstep(.5,.95,r.y)*1.1+vec3(1.,.97,.92)*pow(max(dot(r,uL),0.),28.)*2.2;
+    c+=vec3(.5,.62,.95)*smoothstep(.8,.97,dot(r,normalize(vec3(-.7,.28,.62))))*.9;return c;}
   void main(){vec3 N=normalize(vN);if(!gl_FrontFacing)N=-N;vec3 V=normalize(cameraPosition-vW);
+  if(uReal>.5){float h=vW.y-uFloorPt.y;
+    if(uRefl>0.&&(h>0.||dot(vW-uWallPt,uWallN)<0.))discard;
+    #ifdef USE_COLOR
+    vec3 alb=pow(max(vC,vec3(.03)),vec3(2.2));
+    #else
+    vec3 alb=mix(vec3(.78,.79,.82),vec3(.035,.045,.08),uDark);
+    #endif
+    float nl=dot(N,uL),dif=clamp((nl+.2)/1.2,0.,1.);dif*=dif*(3.-2.*dif)*.4+.6;
+    float fill=max(dot(N,normalize(vec3(-.6,.3,.7))),0.);
+    float ao=mix(1.,mix(.4,1.,smoothstep(0.,uSz*.2,abs(h))),uAO*(1.-.5*clamp(N.y,0.,1.))); // things darken where they meet the floor
+    vec3 amb=mix(uRim*.2+.02,vec3(.3,.32,.37),N.y*.5+.5)*ao;
+    vec3 c=alb*(vec3(1.,.97,.92)*dif*1.15+vec3(.55,.66,.95)*fill*.2+amb);
+    float nv=max(dot(N,V),0.),F=.04+.96*pow(1.-nv,5.);
+    float sp=pow(max(dot(N,normalize(uL+V)),0.),56.)*.3*smoothstep(0.,.15,nl);
+    c+=env(reflect(-V,N))*F*.55*ao+sp;
+    c=1.-exp(-c*1.35);c=pow(c,vec3(1./2.2));
+    if(uRefl>0.)c*=uRefl*exp(h/(uSz*.3)); // the faint mirror image in the floor fades with depth
+    gl_FragColor=vec4(c,1.);return;}
   float l=max(dot(N,normalize(vec3(.35,.85,.45))),0.);float l2=max(dot(N,normalize(vec3(-.6,.3,.7))),0.)*.35;
   float fr=pow(1.-abs(dot(N,V)),2.4);
   vec3 c=mix(uLo,uHi,smoothstep(.25,1.,l+l2));c=mix(c,uLo*.25,uDark*.8);
@@ -218,11 +243,20 @@ const shRoot=new THREE.Group();shRoot.matrixAutoUpdate=false;scene.add(shRoot);
 const pivot=new THREE.Group();shRoot.add(pivot);
 /* cast shadow: the model is flattened onto the floor and the wall along the light direction and drawn in black */
 const LIGHT=new V3(.18,.93,.3).normalize();
-const SH=[0,1].map(()=>({m:new THREE.Matrix4(),mat:new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.62,depthTest:false,depthWrite:false,side:THREE.DoubleSide,clippingPlanes:[new THREE.Plane()],
+const SH=[0,1].map(()=>({ms:[],mat:new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.62,depthTest:false,depthWrite:false,side:THREE.DoubleSide,clippingPlanes:[new THREE.Plane()],
   stencilWrite:true,stencilFunc:THREE.EqualStencilFunc,stencilRef:0,stencilZPass:THREE.IncrementStencilOp})}));
-function shadowOnto(sh,n,pt,keepN,keepPt){const d=-n.dot(pt),k=n.dot(LIGHT),l=LIGHT;
-  sh.m.set(k-l.x*n.x,-l.x*n.y,-l.x*n.z,-l.x*d, -l.y*n.x,k-l.y*n.y,-l.y*n.z,-l.y*d, -l.z*n.x,-l.z*n.y,k-l.z*n.z,-l.z*d, 0,0,0,k).multiplyScalar(1/k);
-  sh.mat.clippingPlanes[0].setFromNormalAndCoplanarPoint(keepN,keepPt)}
+function shadowM(n,pt,l){const d=-n.dot(pt),k=n.dot(l);
+  return new THREE.Matrix4().set(k-l.x*n.x,-l.x*n.y,-l.x*n.z,-l.x*d, -l.y*n.x,k-l.y*n.y,-l.y*n.z,-l.y*d, -l.z*n.x,-l.z*n.y,k-l.z*n.z,-l.z*d, 0,0,0,k).multiplyScalar(1/k)}
+/* soft shadow: the light is a small disc, not a point, so the shadow is drawn once per sample of that disc. It stays crisp at the feet and blurs with height.
+   Q watches the frame rate and trades samples (and the floor reflection) for smoothness on heavy models */
+const Q={lvl:3,ema:.016,bad:0,of:null,tris:0,lock:0};
+function qSamples(){return Math.min(Q.tris>400000?3:Q.tris>120000?5:8,[1,2,4,8][Q.lvl])}
+function shadowSet(){if(!G.floorPt)return;const N=qSamples(),t1=new V3(1,0,0),t2=new V3().crossVectors(LIGHT,t1).normalize();t1.crossVectors(t2,LIGHT);const Ls=[];
+  for(let i=0;i<N;i++){const r=N>1?.12*Math.sqrt((i+.5)/N):0,a=i*2.399963;Ls.push(LIGHT.clone().addScaledVector(t1,r*Math.cos(a)).addScaledVector(t2,r*Math.sin(a)).normalize())}
+  SH[0].ms=Ls.map(l=>shadowM(UP,G.floorPt,l));SH[1].ms=Ls.map(l=>shadowM(G.wn,G.wallPt,l));
+  SH[0].mat.clippingPlanes[0].setFromNormalAndCoplanarPoint(G.wn,G.wallPt);SH[1].mat.clippingPlanes[0].setFromNormalAndCoplanarPoint(UP,G.floorPt);
+  SH[0].mat.opacity=SH[1].mat.opacity=1-Math.pow(1-.62,1/N)}
+const mirror=new THREE.Matrix4();
 /* floating specks give the eye something at many depths to compare */
 const moteGeo=new THREE.BufferGeometry();{const a=new Float32Array(70*3);for(let i=0;i<a.length;i++)a[i]=Math.random();moteGeo.setAttribute('position',new THREE.BufferAttribute(a,3))}
 const motes=new THREE.Points(moteGeo,new THREE.PointsMaterial({size:2.2,sizeAttenuation:false,transparent:true,opacity:.5,depthWrite:false}));motes.frustumCulled=false;scene.add(motes);
@@ -322,10 +356,23 @@ async function parse3MF(buf){const files=await unzip(buf,/\.model$|Metadata\/(mo
       for(const a of['v1','v2','v3']){const i=+t.getAttribute(a)*3;p.set(v[i],v[i+1],v[i+2]).applyMatrix4(m);pos[o]=p.x;pos[o+1]=p.y;pos[o+2]=p.z;col[o]=c[0];col[o+1]=c[1];col[o+2]=c[2];o+=3}}}
   log('3mf',n,'tris',leaves.length,'parts',lay==='ma'?'assembly view':'print layout',hasCol?'coloured':'plain');
   return{pos,col:hasCol?col:null,parts:leaves.length,kit:leaves.length>2&&lay==='mb'&&items.length>2}}
+/* files give bare triangles, which shade as flat facets. Average the normals of corners that share a point, but keep real creases (over about 50 degrees) sharp */
+function smoothNormals(g){const p=g.attributes.position.array,nr=g.attributes.normal.array,nv=p.length/3;if(nv>4e6||nv<3)return;
+  let size=1;while(size<nv*2)size<<=1;const mask=size-1,tab=new Int32Array(size).fill(-1),id=new Int32Array(nv),qx=new Int32Array(nv),qy=new Int32Array(nv),qz=new Int32Array(nv);let m=0;
+  for(let i=0;i<nv;i++){const x=Math.round(p[i*3]*40000),y=Math.round(p[i*3+1]*40000),z=Math.round(p[i*3+2]*40000);
+    let h=(Math.imul(x,73856093)^Math.imul(y,19349663)^Math.imul(z,83492791))&mask,j;
+    while((j=tab[h])!==-1&&(qx[j]!==x||qy[j]!==y||qz[j]!==z))h=(h+1)&mask;
+    if(j===-1){tab[h]=j=m++;qx[j]=x;qy[j]=y;qz[j]=z}id[i]=j}
+  const acc=new Float32Array(m*3);
+  for(let i=0;i<nv;i+=3){const a=i*3,ux=p[a+3]-p[a],uy=p[a+4]-p[a+1],uz=p[a+5]-p[a+2],vx=p[a+6]-p[a],vy=p[a+7]-p[a+1],vz=p[a+8]-p[a+2];
+    const cx=uy*vz-uz*vy,cy=uz*vx-ux*vz,cz=ux*vy-uy*vx;for(let k=0;k<3;k++){const o=id[i+k]*3;acc[o]+=cx;acc[o+1]+=cy;acc[o+2]+=cz}}
+  for(let i=0;i<nv;i++){const o=id[i]*3,x=acc[o],y=acc[o+1],z=acc[o+2],l=Math.hypot(x,y,z);if(l<1e-20)continue;
+    if((x*nr[i*3]+y*nr[i*3+1]+z*nr[i*3+2])/l>.64){nr[i*3]=x/l;nr[i*3+1]=y/l;nr[i*3+2]=z/l}}
+  g.attributes.normal.needsUpdate=true}
 function meshFromPositions(pos,col){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));
   if(col)g.setAttribute('color',new THREE.BufferAttribute(col,3));
   g.rotateX(-Math.PI/2);g.computeBoundingBox();const b=g.boundingBox,sz=new V3();b.getSize(sz);const c=new V3();b.getCenter(c);
-  g.translate(-c.x,-b.min.y,-c.z);const k=1/Math.max(sz.y,sz.x*.75,sz.z*.75,1e-6);g.scale(k,k,k);g.computeVertexNormals();
+  g.translate(-c.x,-b.min.y,-c.z);const k=1/Math.max(sz.y,sz.x*.75,sz.z*.75,1e-6);g.scale(k,k,k);g.computeVertexNormals();smoothNormals(g);
   const grp=new THREE.Group();grp.add(new THREE.Mesh(g,col?matC:matA));return grp}
 
 /* ---------- My models: imported files are kept on this device only (IndexedDB), never uploaded ---------- */
@@ -381,7 +428,7 @@ function layout(){const W=innerWidth,H=stageH();G.W=W;G.H=H;renderer.setSize(W,H
     basisPlace(wallMesh,wpa,new V3(1,0,0),G.wdir,G.wm,G.wallH);basisPlace(floorMesh,fpa,new V3(1,0,0),new V3(0,0,-1),G.wm,G.floorD);
     G.pivot.set(0,0,G.floorD*.4);G.size=Math.min(G.wallH*.75,G.floorD*.95,G.wm*.5);
     G.floorPt=new V3();G.wallPt=new V3();motes.position.set(-G.wm*.45,3,G.floorD*.08);motes.scale.set(G.wm*.9,G.size*1.4,G.floorD*.8)}
-  shadowOnto(SH[0],UP,G.floorPt,G.wn,G.wallPt);shadowOnto(SH[1],G.wn,G.wallPt,UP,G.floorPt);
+  shadowSet();mirror.makeScale(1,-1,1).setPosition(0,2*G.floorPt.y,0);
   pivot.position.copy(G.pivot);pivot.scale.setScalar(G.size*S.scale);
   placeUI();updateAngleUI()}
 
@@ -549,19 +596,19 @@ const outOf=id=>$('o'+id.slice(1));
 const rng=(id,key,fmt,after)=>{const el=$(id);el.oninput=()=>{S[key]=+el.value;outOf(id).textContent=fmt(S[key]);save();(after||layout)()}};
 rng('sFold','fold',v=>v+'°',()=>{S.autoFold=0;layout();syncSettings()});rng('sFoldPos','foldFrac',v=>Math.round(v*100)+'%',()=>{S.foldAuto=0;layout();const fl=$('foldLine');fl.style.top=G.foldPx+'px';fl.style.display='block';clearTimeout(fl.t);fl.t=setTimeout(()=>fl.style.display='none',2500)});rng('sDiag','diag',v=>v.toFixed(1)+'"');rng('sFov','fov',v=>v+'°',()=>{});
 const seg=(id,set)=>{for(const b of $(id).children)b.onclick=()=>{set(b.dataset.v);save();syncSettings();layout()}};
-seg('segTheme',v=>{S.theme=v;applyTheme()});seg('segSpin',v=>setAuto(v,true));
+seg('segTheme',v=>{S.theme=v;applyTheme()});seg('segFinish',v=>{S.finish=v});seg('segSpin',v=>setAuto(v,true));
 seg('segTrack',v=>{if(v==='cam')startTracking();else{stopTracking();S.track='touch'}});
 seg('segCam',v=>S.camAt=v);seg('segFlip',v=>{if(v==='x')S.flipX=!S.flipX;else S.flipY=!S.flipY});
 seg('segPrev',v=>S.preview=+v);seg('segCenter',v=>{S.autoCenter=+v;T.mean=null});seg('segEye',v=>S.eyeSel=v);seg('segAuto',v=>{S.autoFold=+v;if(S.autoFold)startMotion()});
 function syncSettings(){const set=(id,v,o)=>{$(id).value=v;outOf(id).textContent=o};
   set('sFold',S.fold,S.fold+'°');{const ff=S.foldAuto?autoFoldFrac():S.foldFrac;set('sFoldPos',ff,(S.foldAuto?'auto ':'')+Math.round(ff*100)+'%')}set('sDiag',S.diag,(+S.diag).toFixed(1)+'"');set('sFov',S.fov,S.fov+'°');
   const on=(id,f)=>{for(const b of $(id).children)b.classList.toggle('on',f(b.dataset.v))};
-  on('segTheme',v=>v===S.theme);on('segSpin',v=>v===S.auto);{$('autoDrone').classList.toggle('act',S.auto==='drone');$('autoSpin').classList.toggle('act',S.auto==='spin');$('autoZoom').classList.toggle('act',!!S.autoZoom)}on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);on('segCenter',v=>+v===+S.autoCenter);on('segEye',v=>v===S.eyeSel);on('segAuto',v=>+v===+S.autoFold);
+  on('segTheme',v=>v===S.theme);on('segFinish',v=>v===S.finish);on('segSpin',v=>v===S.auto);{$('autoDrone').classList.toggle('act',S.auto==='drone');$('autoSpin').classList.toggle('act',S.auto==='spin');$('autoZoom').classList.toggle('act',!!S.autoZoom)}on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);on('segCenter',v=>+v===+S.autoCenter);on('segEye',v=>v===S.eyeSel);on('segAuto',v=>+v===+S.autoFold);
   $('camBox').classList.toggle('show',!!S.preview&&T.on);updateAngleUI()}
 $('calCenter').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');if(S.autoCenter){T.mean=null;return toast('Recentred on where you are now.')}S.offX-=T.raw.x;save();toast('Centred. Left and right should now line up.')};
 $('calDist').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.depthK*=400/T.raw.z;save();toast('Distance calibrated to 40 cm.')};
 $('reset').onclick=()=>{S={...DEF,mode:S.mode,track:T.on?'cam':'touch',hintedHome:S.hintedHome};save();applyTheme();syncSettings();layout();toast('Settings reset.')};
-function diagText(){return JSON.stringify({app:'duholo-web 0.7',stageH:G.H,mean:T.mean&&T.mean.toArray().map(n=>+n.toFixed(0)),foldFracUsed:+(G.foldPx/G.H).toFixed(3),standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
+function diagText(){return JSON.stringify({app:'duholo-web 0.8',quality:Q.lvl+'/3 '+qSamples()+' shadow samples '+Math.round(Q.tris)+' tris',stageH:G.H,mean:T.mean&&T.mean.toArray().map(n=>+n.toFixed(0)),foldFracUsed:+(G.foldPx/G.H).toFixed(3),standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
   orient:screen.orientation?.type,pxPerMm:+G.pxmm.toFixed(3),stageMm:{w:+G.wm.toFixed(1),wall:+G.wallH.toFixed(1),floor:+G.floorD.toFixed(1)},settings:S,
   motion:{on:M.on,angle:M.ang&&+M.ang.toFixed(1),events:M.n,err:M.err},
   tracking:{on:T.on,ok:T.ok,fps:T.fps,ipdPx:+T.ipd.toFixed(1),video:[T.video.videoWidth,T.video.videoHeight],eyeLocalMm:T.raw&&T.raw.toArray().map(n=>+n.toFixed(1)),err:T.err},
@@ -591,17 +638,24 @@ function frame(now){requestAnimationFrame(frame);const dt=Math.min(clock.getDelt
   if(current)current.traverse(o=>{if(o.userData.orbit!==undefined){const a=o.userData.orbit+t*.8;o.position.set(Math.cos(a)*.38,.5+.12*Math.sin(a*2),Math.sin(a)*.38);o.rotation.y=t}});
   if(current)pivot.position.y=G.pivot.y+(S.model==='knot'||S.model==='crystal'?Math.sin(t*1.3)*G.size*.02:0);
   for(const m of MATS)m.uniforms.uT.value=t;
+  const real=S.finish!=='holo';SHU.uReal.value=real?1:0;SHU.uL.value.copy(LIGHT);SHU.uSz.value=G.size*scS;SHU.uAO.value=1;SHU.uFloorPt.value.copy(G.floorPt);SHU.uWallPt.value.copy(G.wallPt);SHU.uWallN.value.copy(G.wn);
+  if(Q.of!==current){Q.of=current;Q.tris=0;if(current)current.traverse(o=>{if(o.geometry)Q.tris+=(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3});Q.lvl=3;Q.bad=0;Q.ema=.016;shadowSet()}
+  Q.ema+=(dt-Q.ema)*.05;if(!Q.lock&&Q.ema>1/42&&Q.lvl>0){Q.bad+=dt;if(Q.bad>2){Q.lvl--;Q.bad=0;Q.ema=.016;shadowSet();log('quality',Q.lvl,'at',Math.round(Q.tris),'tris')}}else Q.bad=0;
   // glow & shadow under the model, in each plane's local mm coordinates
   const R=G.size*S.scale*.32;const fu=floorMesh.material.uniforms,wu=wallMesh.material.uniforms;fu.uT.value=t;
   if(G.flat){fu.uGlow.value.set(G.wm/2+G.pivot.x,-G.pivot.z);wu.uGlow.value.set(G.wm/2,G.size*S.scale*.4)}
   else{fu.uGlow.value.set(G.wm/2+G.pivot.x,G.floorD-G.pivot.z);wu.uGlow.value.set(G.wm/2,G.size*S.scale*.35)}
   fu.uGlowR.value=R*1.5;fu.uShadow.value=1;fu.uRingOn.value=1;wu.uGlowR.value=R*1.6;wu.uShadow.value=.7;wu.uRingOn.value=0;
   renderer.setScissorTest(false);renderer.clear();renderer.setScissorTest(true);
-  for(const s of G.scr){const[x,y,w,h]=s.vp;if(h<2)continue;renderer.setViewport(x,y,w,h);renderer.setScissor(x,y,w,h);offAxis(s,eye);
+  G.scr.forEach((s,si)=>{const[x,y,w,h]=s.vp;if(h<2)return;renderer.setViewport(x,y,w,h);renderer.setScissor(x,y,w,h);offAxis(s,eye);
     shRoot.visible=motes.visible=false;wallMesh.visible=floorMesh.visible=true;renderer.render(scene,cam);            // 1 stage
     wallMesh.visible=floorMesh.visible=false;shRoot.visible=true;
-    for(const sh of SH){shRoot.matrix.copy(sh.m);shRoot.matrixWorldNeedsUpdate=true;scene.overrideMaterial=sh.mat;renderer.clearStencil();renderer.render(scene,cam)} // 2 shadows, each pixel darkened once
-    scene.overrideMaterial=null;shRoot.matrix.identity();shRoot.matrixWorldNeedsUpdate=true;motes.visible=true;renderer.render(scene,cam)} // 3 model
+    if(real&&!G.flat&&si===1&&Q.lvl>0){ // 2 a faint mirror image in the floor, as if the stage were polished
+      shRoot.matrix.copy(mirror);shRoot.matrixWorldNeedsUpdate=true;SHU.uRefl.value=.14;for(const m of MATS)m.blending=THREE.AdditiveBlending;glowMat.visible=redMat.visible=false;
+      renderer.clearDepth();renderer.render(scene,cam);renderer.clearDepth();SHU.uRefl.value=0;for(const m of MATS)m.blending=THREE.NormalBlending;glowMat.visible=redMat.visible=true}
+    for(const sh of(G.flat?SH:[SH[1-si]])){scene.overrideMaterial=sh.mat; // 3 soft shadow on the plane this half shows; within one sample each pixel darkens once
+      for(const m of sh.ms){shRoot.matrix.copy(m);shRoot.matrixWorldNeedsUpdate=true;renderer.clearStencil();renderer.render(scene,cam)}}
+    scene.overrideMaterial=null;shRoot.matrix.identity();shRoot.matrixWorldNeedsUpdate=true;motes.visible=true;renderer.render(scene,cam)}); // 4 model
   wallMesh.visible=floorMesh.visible=true;
   if(now-statusT<250)return;statusT=now;
   $('status').textContent=(T.on?(T.ok?'eye '+Math.round(eye.z)+' mm · '+T.fps+' fps':'looking for you…'):'finger mode')+' · '+currentName}
@@ -612,7 +666,7 @@ const wanted=String(S.model).startsWith('file:')?S.model.slice(5):null;if(wanted
 applyTheme();syncSettings();useBuiltin(S.model);
 $('setup').classList.add('open');requestAnimationFrame(frame);
 refreshSaved().then(()=>{if(wanted&&saved.includes(wanted))showSaved(wanted)});
-window.__duholo={G,S,offAxis,parseSTL,parse3MF,meshFromPositions,loadFile,addParsed,toast,log,closeAll,openLayer,eye,diagText};
+window.__duholo={Q,G,S,offAxis,parseSTL,parse3MF,meshFromPositions,loadFile,addParsed,toast,log,closeAll,openLayer,eye,diagText};
 }
 </script>
 <script src="browse.js"></script>
