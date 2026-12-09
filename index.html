@@ -28,7 +28,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #gear{left:calc(14px + env(safe-area-inset-left));top:calc(14px + env(safe-area-inset-top))}
 #angle{position:fixed;left:calc(10px + env(safe-area-inset-left));top:calc(70px + env(safe-area-inset-top));min-width:56px;padding:3px 10px;border-radius:12px;background:var(--frost);color:#1b2240;font-size:13px;font-weight:600;text-align:center}
 .round.sm{width:44px;height:44px}.round.sm svg{width:22px;height:22px}
-.round.act{background:#3d6bff;color:#fff}.round.act2{background:#bcd0ff}
+.round.act{background:#3d6bff;color:#fff}.round.sm[data-cap]::after{content:attr(data-cap);position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:3px;font:600 9px/1 system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.6);pointer-events:none}
 #led{left:calc(16px + env(safe-area-inset-left));top:calc(102px + env(safe-area-inset-top));background:rgba(235,240,255,.45)}
 #led.on{background:#3cff6e;box-shadow:0 0 14px #3cff6e}
 #led.wait{background:#ffb020}
@@ -87,8 +87,9 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 <button class="round" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
 <div id="angle">115°</div>
 <button class="round sm" id="led" aria-label="Eye tracking off. Tap to turn the camera on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
-<button class="round sm" id="autoTurn" aria-label="Auto turn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg></button>
-<button class="round sm" id="autoZoom" aria-label="Auto zoom"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/></svg></button>
+<button class="round sm" id="autoDrone" data-cap="Drone" aria-label="Drone flyby"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="12" rx="9.5" ry="4.2" transform="rotate(-28 12 12)"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="19.6" cy="6.4" r="1.6" fill="currentColor" stroke="none"/></svg></button>
+<button class="round sm" id="autoSpin" data-cap="Spin" aria-label="Flat spin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg></button>
+<button class="round sm" id="autoZoom" data-cap="Zoom" aria-label="Auto zoom"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/></svg></button>
 <div id="status"></div>
 <div id="camBox"><canvas id="camDbg" width="160" height="120"></canvas></div>
 <div id="zoom" aria-label="Model size" role="slider" tabindex="0" aria-valuemin="40" aria-valuemax="200" aria-valuenow="100"><b style="top:6px">+</b><i></i><b style="bottom:6px">−</b></div>
@@ -226,7 +227,8 @@ function shadowOnto(sh,n,pt,keepN,keepPt){const d=-n.dot(pt),k=n.dot(LIGHT),l=LI
 const moteGeo=new THREE.BufferGeometry();{const a=new Float32Array(70*3);for(let i=0;i<a.length;i++)a[i]=Math.random();moteGeo.setAttribute('position',new THREE.BufferAttribute(a,3))}
 const motes=new THREE.Points(moteGeo,new THREE.PointsMaterial({size:2.2,sizeAttenuation:false,transparent:true,opacity:.5,depthWrite:false}));motes.frustumCulled=false;scene.add(motes);
 /* pivot (place+size) > tilt (leans the model about its middle) > spinner (turntable) */
-const tilt=new THREE.Group();tilt.position.y=.5;pivot.add(tilt);const spinner=new THREE.Group();spinner.position.y=-.5;tilt.add(spinner);let pitch=0;
+const tilt=new THREE.Group();tilt.position.y=.5;pivot.add(tilt);const spinner=new THREE.Group();spinner.position.y=-.5;tilt.add(spinner);let pitch=0,pV=0,spinV=0,dPh=0,zA=0,scS=0,flingV=0,lastMv={t:0,r:0};
+function trackV(){const n=performance.now();if(lastMv.t){const d=(n-lastMv.t)/1000;if(d>.001)flingV+=((S.rot-lastMv.r)/d-flingV)*.5}lastMv={t:n,r:S.rot}}
 const matA=holoMat(false),matD=holoMat(true),matC=holoMat(false,true),MATS=[matA,matD,matC];
 
 /* ---------- built-in models (unit height = 1) ---------- */
@@ -471,12 +473,12 @@ function placeUI(){const W=G.W,H=G.H,wallPx=G.foldPx;
   for(let i=0;i<72;i++){const a=Math.PI*2*i/72,big=i%6===0,d=big?11:6;
     ticks+=`<line x1="${(cx+Math.cos(a)*(R-d)).toFixed(1)}" y1="${(cy+Math.sin(a)*(R-d)).toFixed(1)}" x2="${(cx+Math.cos(a)*(R+d)).toFixed(1)}" y2="${(cy+Math.sin(a)*(R+d)).toFixed(1)}" stroke="#5a6488" stroke-width="${big?2.2:1}"/>`}
   dial.innerHTML=`<defs><clipPath id="lowHalf"><rect x="0" y="${cy+1}" width="${W}" height="${fH}"/></clipPath></defs><path d="${arc}" fill="none" stroke="rgba(235,240,255,.8)" stroke-width="34" stroke-linecap="round"/><g clip-path="url(#lowHalf)"><g id="ticks">${ticks}</g></g><path class="hit" d="${arc}" fill="none" stroke="transparent" stroke-width="64"/>`;
-  {const b=$('autoTurn').style;b.left=Math.min(W-58,cx+R+2)+'px';b.top=Math.max(y0+6,y0+cy-76)+'px'}
+  {const t=Math.max(y0+6,y0+cy-76)+'px',a=$('autoSpin').style,b=$('autoDrone').style;a.left=Math.min(W-58,cx+R+2)+'px';b.left=Math.max(14,cx-R-46)+'px';a.top=b.top=t}
   spinTicks();
   dial.querySelector('.hit').addEventListener('pointerdown',dialDown)}
 let dialDrag=null;
 function spinTicks(){const g=document.getElementById('ticks');if(g&&G.dial)g.setAttribute('transform',`rotate(${(-THREE.MathUtils.radToDeg(S.rot)).toFixed(2)} ${G.dial.cx} ${G.dial.ly})`)}
-function dialDown(e){e.stopPropagation();dialDrag={a:Math.atan2(e.clientY-G.dial.cy,e.clientX-G.dial.cx),rot:S.rot};setAuto('off',true)}
+function dialDown(e){e.stopPropagation();dialDrag={a:Math.atan2(e.clientY-G.dial.cy,e.clientX-G.dial.cx),rot:S.rot};flingV=0;lastMv={t:0,r:S.rot}}
 function setScale(v){S.scale=THREE.MathUtils.clamp(v,.4,2);save();layout()}
 function zoomAt(y){const r=zoom.getBoundingClientRect();setScale(.4+(1-Math.min(1,Math.max(0,(y-r.top-24)/(r.height-48))))*1.6)}
 zoom.addEventListener('pointerdown',e=>{e.stopPropagation();zoom.setPointerCapture(e.pointerId);zoomAt(e.clientY);zoom.onpointermove=ev=>zoomAt(ev.clientY)});
@@ -484,14 +486,16 @@ for(const ev of['pointerup','pointercancel'])zoom.addEventListener(ev,()=>zoom.o
 zoom.addEventListener('keydown',e=>{const d={ArrowUp:.1,ArrowRight:.1,ArrowDown:-.1,ArrowLeft:-.1}[e.key];if(d){e.preventDefault();setScale(S.scale+d)}});
 let drag=null;const touches=new Map();let pinch0=null;
 const spread=()=>{const p=[...touches.values()];return Math.hypot(p[0][0]-p[1][0],p[0][1]-p[1][1])};
-$('gl').addEventListener('pointerdown',e=>{touches.set(e.pointerId,[e.clientX,e.clientY]);if(touches.size===2){drag=null;pinch0={d:spread(),s:S.scale}}else drag={x:e.clientX,y:e.clientY,yaw:orbit.yaw,pitch:orbit.pitch,rot:S.rot,p:S.auto==='drone'?pitch:S.pitch}});
+$('gl').addEventListener('pointerdown',e=>{touches.set(e.pointerId,[e.clientX,e.clientY]);if(touches.size===2){drag=null;pinch0={d:spread(),s:S.scale}}else{drag={x:e.clientX,y:e.clientY,yaw:orbit.yaw,pitch:orbit.pitch,rot:S.rot,p:S.pitch};flingV=0;lastMv={t:0,r:S.rot}}});
 $('gl').addEventListener('wheel',e=>{e.preventDefault();setScale(S.scale*(e.deltaY>0?.95:1.05))},{passive:false});
-addEventListener('pointermove',e=>{if(dialDrag){const a=Math.atan2(e.clientY-G.dial.cy,e.clientX-G.dial.cx);S.rot=dialDrag.rot-(a-dialDrag.a);spinTicks();save();return}
+addEventListener('pointermove',e=>{if(dialDrag){const a=Math.atan2(e.clientY-G.dial.cy,e.clientX-G.dial.cx);let d=a-dialDrag.a;d=Math.atan2(Math.sin(d),Math.cos(d));dialDrag.a=a;dialDrag.rot=S.rot=dialDrag.rot-d;trackV();spinTicks();save();return}
   if(touches.has(e.pointerId)){touches.set(e.pointerId,[e.clientX,e.clientY]);if(pinch0&&touches.size===2)return setScale(pinch0.s*spread()/Math.max(pinch0.d,1))}
-  if(drag&&T.on){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)<8&&S.auto!=='off')return; // with the camera on, a drag turns and tips the model itself
-    if(S.auto!=='off')setAuto('off',true);S.rot=drag.rot+dx/G.W*4;S.pitch=THREE.MathUtils.clamp(drag.p+dy/G.H*3,-.7,1.2);spinTicks();save();return}
+  if(drag&&T.on){ // with the camera on, a drag turns and tips the model itself. Flat spin carries on afterwards at the tilt you leave it at
+    if(!drag.moved){if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<8)return;if(S.auto==='drone')setAuto('off',true);Object.assign(drag,{moved:1,x:e.clientX,y:e.clientY,rot:S.rot,p:S.pitch})}
+    S.rot=drag.rot+(e.clientX-drag.x)/G.W*4;S.pitch=THREE.MathUtils.clamp(drag.p+(e.clientY-drag.y)/G.H*3,-.7,1.2);trackV();spinTicks();save();return}
   if(drag&&!T.on){orbit.yaw=THREE.MathUtils.clamp(drag.yaw-(e.clientX-drag.x)/G.W*2,-1.1,1.1);orbit.pitch=THREE.MathUtils.clamp(drag.pitch+(e.clientY-drag.y)/G.H*1.6,.08,1.25)}});
-for(const ev of['pointerup','pointercancel'])addEventListener(ev,e=>{dialDrag=null;drag=null;touches.delete(e.pointerId);if(touches.size<2)pinch0=null});
+for(const ev of['pointerup','pointercancel'])addEventListener(ev,e=>{if(dialDrag||(drag&&drag.moved&&T.on)){trackV();spinV=performance.now()-lastMv.t<120&&!RM?THREE.MathUtils.clamp(flingV,-7,7):0;save()} // let go while moving and it coasts on, then settles back to the chosen mode
+  dialDrag=null;drag=null;touches.delete(e.pointerId);if(touches.size<2)pinch0=null});
 addEventListener('keydown',e=>{if(e.key==='Escape')return closeAll();if(document.querySelector('.layer.open')||e.target===zoom)return;
   const r={ArrowLeft:-.15,ArrowRight:.15}[e.key],z={ArrowUp:.1,ArrowDown:-.1}[e.key];if(r){S.rot+=r;spinTicks();save()}if(z)setScale(S.scale+z)});
 
@@ -507,13 +511,13 @@ function updateAngleUI(){const live=S.autoFold&&M.on&&M.ang!=null&&M.ang<=FLAT;$
   <circle cx="${(hx+L*.82*Math.cos(th)).toFixed(1)}" cy="${(hy-L*.82*Math.sin(th)).toFixed(1)}" r="4" fill="#3cff6e"/>`}
 function setFold(v){S.autoFold=0;S.fold=THREE.MathUtils.clamp(Math.round(v),90,180);save();layout();syncSettings()}
 $('fMinus').onclick=()=>setFold(S.fold-5);$('fPlus').onclick=()=>setFold(S.fold+5);
-const AUTO_NAME={drone:'Drone flyby: circling high and low',spin:'Flat spin',off:'Auto turn off. Drag the dial to turn it yourself'};
-function setAuto(v,quiet){if(v==='off'&&S.auto==='drone')S.pitch=0;S.auto=v;save();syncSettings();if(!quiet)toast(AUTO_NAME[v]+'.')}
-$('autoTurn').onclick=()=>setAuto({drone:'spin',spin:'off',off:'drone'}[S.auto]||'drone');
+const AUTO_NAME={drone:'Drone flyby: circling high and low',spin:'Flat spin at the tilt you set',off:'Auto turn off. Drag the dial to turn it yourself'};
+function setAuto(v,quiet){if(S.auto==='drone'&&v!=='drone')S.pitch=pitch;S.auto=v;save();syncSettings();if(!quiet)toast(AUTO_NAME[v]+'.')}
+$('autoDrone').onclick=()=>setAuto(S.auto==='drone'?'off':'drone');$('autoSpin').onclick=()=>setAuto(S.auto==='spin'?'off':'spin'); // one button per mode; tap the lit one to stop
 $('autoZoom').onclick=()=>{S.autoZoom=S.autoZoom?0:1;save();syncSettings();toast(S.autoZoom?'Auto zoom on: gently moving in and out.':'Auto zoom off.')};
 $('led').onclick=()=>{if(T.on){stopTracking();S.track='touch';syncSettings();toast('Camera off. Drag to look around, or tap the eye to track again.',5000)}else startTracking()};
 // never leave the camera running behind the user's back
-document.addEventListener('visibilitychange',()=>{if(document.hidden){if(T.on){T.resume=true;stopTracking()}}else if(T.resume){T.resume=false;startTracking()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){save();if(T.on){T.resume=true;stopTracking()}}else if(T.resume){T.resume=false;startTracking()}});
 function closeAll(){for(const l of document.querySelectorAll('.layer'))l.classList.remove('open')}
 function openLayer(id){closeAll();const l=$(id);l.classList.add('open');setTimeout(()=>l.querySelector('button')?.focus({preventScroll:true}),30)}
 async function enter(mode,track){S.mode=mode;save();closeAll();layout();orbit={yaw:0,pitch:mode==='flat'?.5:.55,r:mode==='flat'?380:430};
@@ -548,12 +552,12 @@ seg('segPrev',v=>S.preview=+v);seg('segCenter',v=>{S.autoCenter=+v;T.mean=null})
 function syncSettings(){const set=(id,v,o)=>{$(id).value=v;outOf(id).textContent=o};
   set('sFold',S.fold,S.fold+'°');{const ff=S.foldAuto?autoFoldFrac():S.foldFrac;set('sFoldPos',ff,(S.foldAuto?'auto ':'')+Math.round(ff*100)+'%')}set('sDiag',S.diag,(+S.diag).toFixed(1)+'"');set('sFov',S.fov,S.fov+'°');
   const on=(id,f)=>{for(const b of $(id).children)b.classList.toggle('on',f(b.dataset.v))};
-  on('segTheme',v=>v===S.theme);on('segSpin',v=>v===S.auto);{const a=$('autoTurn');a.classList.toggle('act',S.auto==='drone');a.classList.toggle('act2',S.auto==='spin');$('autoZoom').classList.toggle('act',!!S.autoZoom)}on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);on('segCenter',v=>+v===+S.autoCenter);on('segEye',v=>v===S.eyeSel);on('segAuto',v=>+v===+S.autoFold);
+  on('segTheme',v=>v===S.theme);on('segSpin',v=>v===S.auto);{$('autoDrone').classList.toggle('act',S.auto==='drone');$('autoSpin').classList.toggle('act',S.auto==='spin');$('autoZoom').classList.toggle('act',!!S.autoZoom)}on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);on('segCenter',v=>+v===+S.autoCenter);on('segEye',v=>v===S.eyeSel);on('segAuto',v=>+v===+S.autoFold);
   $('camBox').classList.toggle('show',!!S.preview&&T.on);updateAngleUI()}
 $('calCenter').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');if(S.autoCenter){T.mean=null;return toast('Recentred on where you are now.')}S.offX-=T.raw.x;save();toast('Centred. Left and right should now line up.')};
 $('calDist').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.depthK*=400/T.raw.z;save();toast('Distance calibrated to 40 cm.')};
 $('reset').onclick=()=>{S={...DEF,mode:S.mode,track:T.on?'cam':'touch',hintedHome:S.hintedHome};save();applyTheme();syncSettings();layout();toast('Settings reset.')};
-function diagText(){return JSON.stringify({app:'duholo-web 0.6',stageH:G.H,mean:T.mean&&T.mean.toArray().map(n=>+n.toFixed(0)),foldFracUsed:+(G.foldPx/G.H).toFixed(3),standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
+function diagText(){return JSON.stringify({app:'duholo-web 0.7',stageH:G.H,mean:T.mean&&T.mean.toArray().map(n=>+n.toFixed(0)),foldFracUsed:+(G.foldPx/G.H).toFixed(3),standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
   orient:screen.orientation?.type,pxPerMm:+G.pxmm.toFixed(3),stageMm:{w:+G.wm.toFixed(1),wall:+G.wallH.toFixed(1),floor:+G.floorD.toFixed(1)},settings:S,
   motion:{on:M.on,angle:M.ang&&+M.ang.toFixed(1),events:M.n,err:M.err},
   tracking:{on:T.on,ok:T.ok,fps:T.fps,ipdPx:+T.ipd.toFixed(1),video:[T.video.videoWidth,T.video.videoHeight],eyeLocalMm:T.raw&&T.raw.toArray().map(n=>+n.toFixed(1)),err:T.err},
@@ -570,11 +574,15 @@ function frame(now){requestAnimationFrame(frame);const dt=Math.min(clock.getDelt
   if(T.on)trackStep(now);
   if(!(T.on&&(T.ok||now-T.lostAt<1500)))orbitEye(); // hold the last eye for a moment when the face drops out, then ease to a default view
   eye.lerp(eyeT,1-Math.pow(T.on&&T.ok?1e-7:.0005,dt));
-  const et=clock.elapsedTime,auto=RM?'off':S.auto;if(auto!=='off'){S.rot+=dt*.35;spinTicks()}
+  const et=clock.elapsedTime,auto=RM?'off':S.auto,held=!!dialDrag||!!(drag&&drag.moved&&T.on),ease=r=>1-Math.exp(-dt*r);
+  // everything eases: the turn speeds up and slows down, a flick coasts, and the tilt rides a critically damped spring so no mode change ever snaps
+  if(RM)spinV=0;else if(!held){spinV+=((auto==='off'?0:.35)-spinV)*ease(auto==='off'?2.4:1.5);if(Math.abs(spinV)>2e-4){S.rot+=spinV*dt;spinTicks()}}
   // drone flyby: keep circling while the view climbs over the top and dips low, on a loop that never quite repeats
-  const pT=auto==='drone'?.2+.5*Math.sin(et*.31)+.12*Math.sin(et*.83):S.pitch;pitch+=(pT-pitch)*Math.min(1,dt*3);
-  spinner.rotation.y=S.rot;tilt.rotation.x=pitch;tilt.position.y=.5+Math.abs(Math.sin(pitch))*.3;
-  pivot.scale.setScalar(G.size*S.scale*(S.autoZoom&&!RM?1+.12*Math.sin(et*.45):1));
+  if(auto==='drone')dPh+=dt;const pT=auto==='drone'?.2+.5*Math.sin(dPh*.31)+.12*Math.sin(dPh*.83):S.pitch;
+  for(let n=0,h=Math.min(dt,.1)/3,k=held?160:11;n<3;n++){pV+=(k*(pT-pitch)-2*Math.sqrt(k)*pV)*h;pitch+=pV*h}
+  spinner.rotation.y=S.rot;tilt.rotation.x=pitch;{const sp=Math.sin(pitch);tilt.position.y=.47+.3*Math.sqrt(sp*sp+.01)}
+  zA+=((S.autoZoom&&!RM?1:0)-zA)*ease(1.5);scS=scS?scS+(S.scale-scS)*ease(16):S.scale;
+  pivot.scale.setScalar(G.size*scS*(1+.12*zA*Math.sin(et*.45)));
   if(T.on&&T.lm&&!T.ok&&now-T.lostAt>45000){stopTracking();S.track='touch';syncSettings();toast('No face seen for a while, so the camera is off. Tap the eye button to turn it back on.',7000)}
   if(current)current.traverse(o=>{if(o.userData.orbit!==undefined){const a=o.userData.orbit+t*.8;o.position.set(Math.cos(a)*.38,.5+.12*Math.sin(a*2),Math.sin(a)*.38);o.rotation.y=t}});
   if(current)pivot.position.y=G.pivot.y+(S.model==='knot'||S.model==='crystal'?Math.sin(t*1.3)*G.size*.02:0);
