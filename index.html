@@ -32,7 +32,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
 #led{left:calc(16px + env(safe-area-inset-left));top:calc(102px + env(safe-area-inset-top));background:rgba(235,240,255,.45)}
 #led.on{background:#3cff6e;box-shadow:0 0 14px #3cff6e}
 #led.wait{background:#ffb020}
-#status{position:fixed;right:calc(14px + env(safe-area-inset-right));top:calc(16px + env(safe-area-inset-top));font-size:12px;color:var(--dim);text-align:right;pointer-events:none;text-shadow:0 1px 3px #000}
+#status{position:fixed;right:calc(70px + env(safe-area-inset-right));top:calc(16px + env(safe-area-inset-top));font-size:12px;color:var(--dim);text-align:right;pointer-events:none;text-shadow:0 1px 3px #000}
 #zoom{position:fixed;width:44px;border-radius:22px;background:var(--frost);touch-action:none}
 #zoom i{position:absolute;left:50%;width:22px;height:4px;margin-left:-11px;border-radius:2px;background:#1b2240}
 #zoom b{position:absolute;left:50%;transform:translateX(-50%);font-size:12px;color:#1b2240;opacity:.7}
@@ -130,6 +130,7 @@ button{font:inherit;color:inherit;border:0;cursor:pointer}
   <div class="row"><label>Camera is near the</label><div class="seg" id="segCam"><button data-v="tl">Top left</button><button data-v="tc">Top middle</button><button data-v="tr">Top right</button><button data-v="ml">Left edge</button><button data-v="mr">Right edge</button></div></div>
   <div class="row"><label for="sFov">Camera field of view</label><input type="range" id="sFov" min="40" max="120" step="1"><output id="oFov"></output></div>
   <div class="row"><label>Mirror</label><div class="seg" id="segFlip"><button data-v="x">Flip left/right</button><button data-v="y">Flip up/down</button></div></div>
+  <div class="row"><label>Head position</label><div class="seg" id="segCenter"><button data-v="1">Auto-centre</button><button data-v="0">Measured</button></div></div>
   <div class="row"><button class="btn ghost" id="calCenter" style="margin:4px 0">Sit centred, then tap here</button><button class="btn ghost" id="calDist" style="margin:4px 0">Sit 40 cm away, then tap here</button></div>
   <div class="row"><label>Camera preview</label><div class="seg" id="segPrev"><button data-v="0">Hidden</button><button data-v="1">Shown</button></div></div>
   <h3>HELP ME DEBUG</h3>
@@ -156,7 +157,7 @@ window.addEventListener('error',e=>log('ERR',e.message));
 if(!window.THREE){document.body.innerHTML='<p style="padding:24px">The 3D library did not load. Check your connection and reload.</p>';throw new Error('no three')}
 
 /* ---------- settings ---------- */
-const DEF={ver:3,auto:'drone',autoZoom:0,pitch:0,foldAuto:1,fold:115,foldFrac:0.5,diag:7.6,theme:'blue',track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage',autoFold:1,eyeSel:'both'};
+const DEF={autoCenter:1,ver:3,auto:'drone',autoZoom:0,pitch:0,foldAuto:1,fold:115,foldFrac:0.5,diag:7.6,theme:'blue',track:'touch',camAt:'ml',fov:70,flipX:false,flipY:false,offX:0,offY:0,depthK:1,scale:1,rot:0.5,model:'pip',preview:0,mode:'stage',autoFold:1,eyeSel:'both'};
 let S={...DEF};try{const old=JSON.parse(localStorage.getItem('duholo.v1')||'{}');Object.assign(S,old);if(old.fold&&!(old.ver>=3)){S.auto='drone';S.ver=3}delete S.spin}catch(e){}
 let saveT;function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('duholo.v1',JSON.stringify(S))}catch(e){}},300)}
 
@@ -215,8 +216,9 @@ scene.add(wallMesh,floorMesh);
 const shRoot=new THREE.Group();shRoot.matrixAutoUpdate=false;scene.add(shRoot);
 const pivot=new THREE.Group();shRoot.add(pivot);
 /* cast shadow: the model is flattened onto the floor and the wall along the light direction and drawn in black */
-const LIGHT=new V3(.35,.85,.45).normalize();
-const SH=[0,1].map(()=>({m:new THREE.Matrix4(),mat:new THREE.MeshBasicMaterial({color:0x000000,depthTest:false,depthWrite:false,side:THREE.DoubleSide,clippingPlanes:[new THREE.Plane()]})}));
+const LIGHT=new V3(.18,.93,.3).normalize();
+const SH=[0,1].map(()=>({m:new THREE.Matrix4(),mat:new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.62,depthTest:false,depthWrite:false,side:THREE.DoubleSide,clippingPlanes:[new THREE.Plane()],
+  stencilWrite:true,stencilFunc:THREE.EqualStencilFunc,stencilRef:0,stencilZPass:THREE.IncrementStencilOp})}));
 function shadowOnto(sh,n,pt,keepN,keepPt){const d=-n.dot(pt),k=n.dot(LIGHT),l=LIGHT;
   sh.m.set(k-l.x*n.x,-l.x*n.y,-l.x*n.z,-l.x*d, -l.y*n.x,k-l.y*n.y,-l.y*n.z,-l.y*d, -l.z*n.x,-l.z*n.y,k-l.z*n.z,-l.z*d, 0,0,0,k).multiplyScalar(1/k);
   sh.mat.clippingPlanes[0].setFromNormalAndCoplanarPoint(keepN,keepPt)}
@@ -351,9 +353,13 @@ function basisPlace(mesh,pa,vr,vu,w,h){const vn=new V3().crossVectors(vr,vu).nor
   const c=pa.clone().addScaledVector(vr,w/2).addScaledVector(vu,h/2);m.setPosition(c);mesh.matrix.copy(m);mesh.matrixWorldNeedsUpdate=true;mesh.material.uniforms.uSize.value.set(w,h)}
 /* Where the crease falls on the page. Full screen it is the middle. In Safari the address and tab bars sit
    above the page, so the crease (middle of the glass) is higher than the middle of the page. */
-function autoFoldFrac(){const H=innerHeight,sw=screen.width,sh=screen.height,SH=Math.abs(sw-innerWidth)<=Math.abs(sh-innerWidth)?sh:sw;
-  if(!navigator.maxTouchPoints||!(SH>H+4))return .5;return THREE.MathUtils.clamp((H-SH/2)/H,.3,.7)}
-function layout(){const W=innerWidth,H=innerHeight;G.W=W;G.H=H;renderer.setSize(W,H,false);
+const STANDALONE=!!navigator.standalone||matchMedia('(display-mode: standalone)').matches||matchMedia('(display-mode: fullscreen)').matches;
+function screenH(){const sw=screen.width,sh=screen.height;return Math.abs(sw-innerWidth)<=Math.abs(sh-innerWidth)?sh:sw}
+// From the Home Screen the page starts at the top of the glass but iOS reports it shorter than the screen, so size the stage from the screen itself
+function stageH(){return STANDALONE&&navigator.maxTouchPoints?Math.max(innerHeight,screenH()):innerHeight}
+function autoFoldFrac(){const H=innerHeight,SH=screenH();
+  if(STANDALONE||!navigator.maxTouchPoints||!(SH>H+4))return .5;return THREE.MathUtils.clamp((H-SH/2)/H,.3,.7)}
+function layout(){const W=innerWidth,H=stageH();G.W=W;G.H=H;renderer.setSize(W,H,false);$('gl').style.height=H+'px';
   const sw=screen.width,sh=screen.height;G.pxmm=Math.hypot(sw,sh)/(S.diag*25.4);G.flat=S.mode==='flat';
   G.wm=W/G.pxmm;const th=THREE.MathUtils.degToRad(S.fold);
   if(G.flat){G.foldPx=H;G.wallH=H/G.pxmm;G.floorD=0;G.wdir.set(0,1,0);G.wn.set(0,0,1);
@@ -382,6 +388,8 @@ function offAxis(s,pe){_vr.subVectors(s.pb,s.pa).normalize();_vu.subVectors(s.pc
 
 /* ---------- eye position: finger orbit or camera ---------- */
 const eye=new V3(0,230,420),eyeT=new V3(0,230,420);let orbit={yaw:0,pitch:.5,r:430};
+/* the comfortable default viewpoint: centred, a little above, about 43 cm from the model */
+function neutralEye(o){const c=G.pivot;return G.flat?o.set(c.x,G.wallH*.5,380):o.set(c.x,c.y+G.size*.4+Math.sin(.55)*430,c.z+Math.cos(.55)*430)}
 function orbitEye(){const c=G.pivot.clone();c.y+=G.size*.4;const cp=Math.cos(orbit.pitch);
   if(G.flat)eyeT.set(c.x+Math.sin(orbit.yaw)*cp*orbit.r,G.wallH*.5+Math.sin(orbit.pitch-.5)*orbit.r,Math.cos(orbit.yaw)*cp*orbit.r);
   else eyeT.set(c.x+Math.sin(orbit.yaw)*cp*orbit.r,c.y+Math.sin(orbit.pitch)*orbit.r,c.z+Math.cos(orbit.yaw)*cp*orbit.r)}
@@ -394,7 +402,7 @@ const filt=[new OneEuro(),new OneEuro(),new OneEuro(.8,.01)];
 const _e=new V3();
 const T={rej:0,lostAt:0,gen:0,on:false,ok:false,lm:null,video:$('cam'),last:0,fps:0,frames:0,fpsT:0,ipd:0,raw:null,lost:0,err:''};
 function camLocal(){const w=G.wm,h=G.wallH,e=6;return({tl:[-w/2+e,h-e],tc:[0,h-e],tr:[w/2-e,h-e],ml:[-w/2+e,h*.5],mr:[w/2-e,h*.5]})[S.camAt]||[0,h-e]}
-async function startTracking(){if(T.on)return;T.on=true;const gen=++T.gen,stale=()=>gen!==T.gen;setLed('wait');toast('Starting the camera…',6000);
+async function startTracking(){if(T.on)return;T.on=true;T.mean=null;const gen=++T.gen,stale=()=>gen!==T.gen;setLed('wait');toast('Starting the camera…',6000);
   try{if(!navigator.mediaDevices?.getUserMedia)throw new Error('This browser has no camera access here');
     const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
     if(stale()){st.getTracks().forEach(t=>t.stop());return}
@@ -424,7 +432,11 @@ function trackStep(now){const v=T.video;if(!T.lm||v.readyState<2||v.currentTime=
   const [cx,cy]=camLocal();const loc=new V3(cx+X+S.offX,cy+Y+S.offY,Z);
   // one wild reading (a blink, a second face, motion blur) must not throw the whole scene: ignore jumps unless they persist
   if(T.raw&&T.ok&&loc.distanceTo(T.raw)>140&&++T.rej<5)return;T.rej=0;T.raw=loc.clone();
-  const w=new V3(loc.x,0,0).addScaledVector(G.wdir,loc.y).addScaledVector(G.wn,loc.z);
+  let w;
+  if(S.autoCenter){ // where the camera sits and how wide it sees are guesses, so trust how the head MOVES, around a resting pose that is assumed centred
+    if(!T.mean){T.mean=loc.clone();T.meanN=0}T.mean.lerp(loc,T.meanN<20?1/(++T.meanN):.0012);
+    const d=_e.copy(loc).sub(T.mean);w=neutralEye(new V3());w.x+=d.x;w.addScaledVector(G.wdir,d.y).addScaledVector(G.wn,d.z)}
+  else w=new V3(loc.x,0,0).addScaledVector(G.wdir,loc.y).addScaledVector(G.wn,loc.z);
   eyeT.set(filt[0].f(w.x,now),filt[1].f(w.y,now),filt[2].f(w.z,now));
   eyeT.x+=THREE.MathUtils.clamp(filt[0].dx*LEAD,-12,12);eyeT.y+=THREE.MathUtils.clamp(filt[1].dx*LEAD,-12,12);
   // a very low or very close eye stretches the floor picture without limit, so keep the eye in a sane zone
@@ -532,16 +544,16 @@ const seg=(id,set)=>{for(const b of $(id).children)b.onclick=()=>{set(b.dataset.
 seg('segTheme',v=>{S.theme=v;applyTheme()});seg('segSpin',v=>setAuto(v,true));
 seg('segTrack',v=>{if(v==='cam')startTracking();else{stopTracking();S.track='touch'}});
 seg('segCam',v=>S.camAt=v);seg('segFlip',v=>{if(v==='x')S.flipX=!S.flipX;else S.flipY=!S.flipY});
-seg('segPrev',v=>S.preview=+v);seg('segEye',v=>S.eyeSel=v);seg('segAuto',v=>{S.autoFold=+v;if(S.autoFold)startMotion()});
+seg('segPrev',v=>S.preview=+v);seg('segCenter',v=>{S.autoCenter=+v;T.mean=null});seg('segEye',v=>S.eyeSel=v);seg('segAuto',v=>{S.autoFold=+v;if(S.autoFold)startMotion()});
 function syncSettings(){const set=(id,v,o)=>{$(id).value=v;outOf(id).textContent=o};
   set('sFold',S.fold,S.fold+'°');{const ff=S.foldAuto?autoFoldFrac():S.foldFrac;set('sFoldPos',ff,(S.foldAuto?'auto ':'')+Math.round(ff*100)+'%')}set('sDiag',S.diag,(+S.diag).toFixed(1)+'"');set('sFov',S.fov,S.fov+'°');
   const on=(id,f)=>{for(const b of $(id).children)b.classList.toggle('on',f(b.dataset.v))};
-  on('segTheme',v=>v===S.theme);on('segSpin',v=>v===S.auto);{const a=$('autoTurn');a.classList.toggle('act',S.auto==='drone');a.classList.toggle('act2',S.auto==='spin');$('autoZoom').classList.toggle('act',!!S.autoZoom)}on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);on('segEye',v=>v===S.eyeSel);on('segAuto',v=>+v===+S.autoFold);
+  on('segTheme',v=>v===S.theme);on('segSpin',v=>v===S.auto);{const a=$('autoTurn');a.classList.toggle('act',S.auto==='drone');a.classList.toggle('act2',S.auto==='spin');$('autoZoom').classList.toggle('act',!!S.autoZoom)}on('segTrack',v=>v===S.track);on('segCam',v=>v===S.camAt);on('segFlip',v=>v==='x'?S.flipX:S.flipY);on('segPrev',v=>+v===+S.preview);on('segCenter',v=>+v===+S.autoCenter);on('segEye',v=>v===S.eyeSel);on('segAuto',v=>+v===+S.autoFold);
   $('camBox').classList.toggle('show',!!S.preview&&T.on);updateAngleUI()}
-$('calCenter').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.offX-=T.raw.x;save();toast('Centred. Left and right should now line up.')};
+$('calCenter').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');if(S.autoCenter){T.mean=null;return toast('Recentred on where you are now.')}S.offX-=T.raw.x;save();toast('Centred. Left and right should now line up.')};
 $('calDist').onclick=()=>{if(!T.ok||!T.raw)return toast('Turn on camera tracking and face the phone first.');S.depthK*=400/T.raw.z;save();toast('Distance calibrated to 40 cm.')};
 $('reset').onclick=()=>{S={...DEF,mode:S.mode,track:T.on?'cam':'touch',hintedHome:S.hintedHome};save();applyTheme();syncSettings();layout();toast('Settings reset.')};
-function diagText(){return JSON.stringify({app:'duholo-web 0.5',foldFracUsed:+(G.foldPx/G.H).toFixed(3),standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
+function diagText(){return JSON.stringify({app:'duholo-web 0.6',stageH:G.H,mean:T.mean&&T.mean.toArray().map(n=>+n.toFixed(0)),foldFracUsed:+(G.foldPx/G.H).toFixed(3),standalone:!!navigator.standalone,ua:navigator.userAgent,inner:[innerWidth,innerHeight],screen:[screen.width,screen.height],dpr:devicePixelRatio,
   orient:screen.orientation?.type,pxPerMm:+G.pxmm.toFixed(3),stageMm:{w:+G.wm.toFixed(1),wall:+G.wallH.toFixed(1),floor:+G.floorD.toFixed(1)},settings:S,
   motion:{on:M.on,angle:M.ang&&+M.ang.toFixed(1),events:M.n,err:M.err},
   tracking:{on:T.on,ok:T.ok,fps:T.fps,ipdPx:+T.ipd.toFixed(1),video:[T.video.videoWidth,T.video.videoHeight],eyeLocalMm:T.raw&&T.raw.toArray().map(n=>+n.toFixed(1)),err:T.err},
@@ -576,7 +588,7 @@ function frame(now){requestAnimationFrame(frame);const dt=Math.min(clock.getDelt
   for(const s of G.scr){const[x,y,w,h]=s.vp;if(h<2)continue;renderer.setViewport(x,y,w,h);renderer.setScissor(x,y,w,h);offAxis(s,eye);
     shRoot.visible=motes.visible=false;wallMesh.visible=floorMesh.visible=true;renderer.render(scene,cam);            // 1 stage
     wallMesh.visible=floorMesh.visible=false;shRoot.visible=true;
-    for(const sh of SH){shRoot.matrix.copy(sh.m);shRoot.matrixWorldNeedsUpdate=true;scene.overrideMaterial=sh.mat;renderer.render(scene,cam)} // 2 shadows
+    for(const sh of SH){shRoot.matrix.copy(sh.m);shRoot.matrixWorldNeedsUpdate=true;scene.overrideMaterial=sh.mat;renderer.clearStencil();renderer.render(scene,cam)} // 2 shadows, each pixel darkened once
     scene.overrideMaterial=null;shRoot.matrix.identity();shRoot.matrixWorldNeedsUpdate=true;motes.visible=true;renderer.render(scene,cam)} // 3 model
   wallMesh.visible=floorMesh.visible=true;
   if(now-statusT<250)return;statusT=now;
