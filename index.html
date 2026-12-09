@@ -335,16 +335,20 @@ const DB={open(){return new Promise((res,rej)=>{const r=indexedDB.open('duholo',
 let saved=[];
 async function refreshSaved(){try{saved=await DB.names()}catch(e){saved=[]}renderCards()}
 async function showSaved(name){try{const r=await DB.get(name);if(!r)throw new Error('not found');
-    setModel(meshFromPositions(new Float32Array(r.pos),r.col&&new Float32Array(r.col)),name);S.model='file:'+name;save();renderCards();return true}
+    setModel(meshFromPositions(new Float32Array(r.pos),r.col&&new Float32Array(r.col)),name);S.model='file:'+name;save();renderCards();if(r.credit)toast(name+' · '+r.credit,5000);return true}
   catch(e){log('saved fail',name,e.message);return false}}
-async function loadFile(f){if(!/\.(stl|3mf)$/i.test(f.name))return toast('Duholo opens .stl and .3mf files. That one is '+(f.name.split('.').pop()||'unknown')+'.',5000);
+async function loadFile(f){const ext=(f.name.split('.').pop()||'').toLowerCase();
+  if(/^(glb|gltf|zip)$/.test(ext)&&window.DuholoBrowse)return window.DuholoBrowse.openFile(f);
+  if(!/^(stl|3mf)$/.test(ext))return toast('Duholo opens .stl, .3mf and .glb files. That one is '+(ext||'unknown')+'.',5000);
   toast('Opening '+f.name+'…',15000);await new Promise(r=>setTimeout(r,50));
   try{const buf=await f.arrayBuffer(),name=f.name.replace(/\.(stl|3mf)$/i,'');
     const r=/\.3mf$/i.test(f.name)?await parse3MF(buf):{pos:parseSTL(buf)},tris=r.pos.length/9;
-    let kept=true;try{await DB.put({name,pos:r.pos.slice().buffer,col:r.col?r.col.buffer:null,tris,added:Date.now()})}catch(e){kept=false;log('save fail',e.message)}
+    await addParsed(name,r);log('loaded',f.name,tris)}catch(e){toast('Could not open that file: '+e.message,6000);log('load fail',e.message)}}
+/* shows a parsed mesh ({pos,col} in Z-up print space) and keeps it on this phone; meta.credit holds attribution for downloaded models */
+async function addParsed(name,r,meta={}){const tris=r.pos.length/9;
+    let kept=true;try{await DB.put({name,pos:r.pos.slice().buffer,col:r.col?r.col.buffer:null,tris,added:Date.now(),...meta})}catch(e){kept=false;log('save fail',e.message)}
     setModel(meshFromPositions(r.pos,r.col),name);S.model='file:'+name;save();await refreshSaved();closeAll();
-    toast(name+' · '+tris.toLocaleString()+' triangles'+(r.kit?'. This file is a print kit: '+r.parts+' separate parts laid out for printing, so they show side by side.':'')+(kept?'':' (Could not keep it on this phone.)'),r.kit?9000:4000);
-    log('loaded',f.name,tris)}catch(e){toast('Could not open that file: '+e.message,6000);log('load fail',e.message)}}
+    toast(name+' · '+tris.toLocaleString()+' triangles'+(meta.credit?' · '+meta.credit:'')+(r.kit?'. This file is a print kit: '+r.parts+' separate parts laid out for printing, so they show side by side.':'')+(kept?'':' (Could not keep it on this phone.)'),r.kit||meta.credit?9000:4000)}
 $('file').addEventListener('change',e=>{const f=e.target.files[0];if(f)loadFile(f);e.target.value=''});
 document.addEventListener('dragover',e=>e.preventDefault());document.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f)loadFile(f)});
 
@@ -608,8 +612,9 @@ const wanted=String(S.model).startsWith('file:')?S.model.slice(5):null;if(wanted
 applyTheme();syncSettings();useBuiltin(S.model);
 $('setup').classList.add('open');requestAnimationFrame(frame);
 refreshSaved().then(()=>{if(wanted&&saved.includes(wanted))showSaved(wanted)});
-window.__duholo={G,S,offAxis,parseSTL,parse3MF,meshFromPositions,loadFile,eye,diagText};
+window.__duholo={G,S,offAxis,parseSTL,parse3MF,meshFromPositions,loadFile,addParsed,toast,log,closeAll,openLayer,eye,diagText};
 }
 </script>
+<script src="browse.js"></script>
 </body>
 </html>
